@@ -28,7 +28,7 @@ $script:failed = 0
 function Check($what, $ok) {
   if ($ok -is [scriptblock]) { $try = $ok; $t = [Diagnostics.Stopwatch]::StartNew()
     do { try { $ok = & $try } catch { $ok = $false }; if (-not $ok) { Start-Sleep -Milliseconds 100 } } while (-not $ok -and $t.ElapsedMilliseconds -lt 8000) }
-  if (-not $ok) { $script:failed++ }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
+  if (-not $ok) { $script:failed++; $what += " (in front: $([Desk]::FrontClass()))" }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
 function Hidden($p) { [bool]((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::Hidden) }
 function Shown($p) { [bool]([DesktopView]::Icons() | Where-Object { $_.Path -eq $p }) }
 function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
