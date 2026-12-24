@@ -55,6 +55,15 @@ namespace NeatWindows
         // For Window.Icon: every size in one picture, so that Windows takes the one that fits.
         public static System.Windows.Media.ImageSource Window()
         {
+            var frame = System.Windows.Media.Imaging.BitmapFrame.Create(new MemoryStream(File()),
+                System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            if (frame.CanFreeze) frame.Freeze();
+            return frame;
+        }
+
+        // The picture as the contents of an .ico file.
+        public static byte[] File()
+        {
             int[] sizes = { 16, 20, 24, 32, 48, 256 };
             var images = new byte[sizes.Length][];
             for (int i = 0; i < sizes.Length; i++)
@@ -65,7 +74,7 @@ namespace NeatWindows
                     images[i] = png.ToArray();
                 }
 
-            // An .ico file in memory: a header, a list of the pictures, then the pictures.
+            // A header, a list of the pictures, then the pictures.
             var ico = new MemoryStream();
             var w = new BinaryWriter(ico);
             w.Write((short)0);
@@ -84,11 +93,7 @@ namespace NeatWindows
                 offset += images[i].Length;
             }
             foreach (byte[] image in images) w.Write(image);
-            ico.Position = 0;
-            var frame = System.Windows.Media.Imaging.BitmapFrame.Create(ico,
-                System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-            if (frame.CanFreeze) frame.Freeze();
-            return frame;
+            return ico.ToArray();
         }
 
         // A teal folder with three squares in a row. All edges are on whole pixels.

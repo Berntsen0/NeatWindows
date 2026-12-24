@@ -719,6 +719,7 @@ namespace NeatWindows
                 Arrange();
             }));
             menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.Item("New folder", () => CloseThen(() => owner.NewFolder())));
             menu.Items.Add(Ui.Item("Remove folder (its icons return to the desktop)", () => CloseThen(() => owner.RemoveFolder(folder))));
             return menu;
         }
