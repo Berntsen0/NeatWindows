@@ -1,5 +1,5 @@
 # Checks a cold start from a folder, then starts the real app and photographs its folder icons.
-Add-Type -Path "$PSScriptRoot\DesktopView.cs"
+Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;

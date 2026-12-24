@@ -1,0 +1,201 @@
+// A folder as a real desktop shortcut. Explorer passes files dropped on it as arguments.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace NeatWindows
+{
+    static class Shortcuts
+    {
+        const string Marker = "NeatWindows folder";
+        public static string ConfigPath;   // set once at start-up
+
+        static string IconDir { get { return Path.Combine(Path.GetDirectoryName(ConfigPath), "icons"); } }
+
+        static string Clean(string name)
+        {
+            string s = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim().TrimEnd('.');
+            return s.Length == 0 ? "Folder" : s;
+        }
+
+        static bool NameFits(string path, string name)
+        {
+            return Regex.IsMatch(Path.GetFileNameWithoutExtension(path), "^" + Regex.Escape(Clean(name)) + @"( \(\d+\))?$", RegexOptions.IgnoreCase);
+        }
+
+        static string FreePath(string name)
+        {
+            string stem = Path.Combine(DesktopFiles.UserDesktop, Clean(name)), path = stem + ".lnk";
+            for (int n = 2; File.Exists(path) || Directory.Exists(path); n++) path = stem + " (" + n + ").lnk";
+            return path;
+        }
+
+        static T WithLink<T>(string path, Func<dynamic, T> use)
+        {
+            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            object link = null;
+            try
+            {
+                link = ((dynamic)shell).CreateShortcut(path);
+                return use(link);
+            }
+            finally
+            {
+                if (link != null) Marshal.FinalReleaseComObject(link);
+                Marshal.FinalReleaseComObject(shell);
+            }
+        }
+
+        // The folder ID (or, from older versions, name) that a shortcut opens. Null if it is
+        // not one of ours, or belongs to a NeatWindows with another config file.
+        static string KeyOf(string path)
+        {
+            if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return null;
+            try
+            {
+                return WithLink<string>(path, link =>
+                {
+                    string description = link.Description, arguments = link.Arguments;
+                    string start = "\"" + ConfigPath + "\" --folder \"";
+                    if (description != Marker || !arguments.StartsWith(start, StringComparison.OrdinalIgnoreCase)) return null;
+                    return arguments.Substring(start.Length).TrimEnd('"');
+                });
+            }
+            catch (COMException) { return null; }
+        }
+
+        // Any NeatWindows folder, also one of another config: never put inside a folder.
+        public static bool IsFolder(string path)
+        {
+            if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return false;
+            try { return WithLink<bool>(path, link => (string)link.Description == Marker); }
+            catch (COMException) { return false; }
+        }
+
+        static bool Opens(string key, Folder f) { return key != null && (key == f.id || key == f.name); }
+
+        // Finds the folder's shortcut. If it was renamed in Explorer, the folder takes the new name.
+        static string Locate(Folder f)
+        {
+            if (f.shortcut != null && Opens(KeyOf(f.shortcut), f)) return f.shortcut;
+            string found = Directory.GetFiles(DesktopFiles.UserDesktop, "*.lnk").FirstOrDefault(p => Opens(KeyOf(p), f));
+            if (found != null && !NameFits(found, f.name)) f.name = Path.GetFileNameWithoutExtension(found);
+            f.shortcut = found;
+            return found;
+        }
+
+        // Creates or updates the shortcut, and renames it if the folder has a new name.
+        public static void Write(Folder f, bool show)
+        {
+            string path = Locate(f);
+            if (path == null) path = FreePath(f.name);
+            else if (!NameFits(path, f.name))
+            {
+                string renamed = FreePath(f.name);
+                File.Move(path, renamed);
+                path = renamed;
+            }
+            f.shortcut = path;
+            if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
+            string icon = IconFile(f);
+            WithLink<object>(path, link =>
+            {
+                link.TargetPath = Process.GetCurrentProcess().MainModule.FileName;
+                link.Arguments = "\"" + ConfigPath + "\" --folder \"" + f.id + "\"";
+                link.Description = Marker;
+                link.IconLocation = icon + ",0";
+                link.Save();
+                return null;
+            });
+            if (!show) File.SetAttributes(path, FileAttributes.Hidden);
+            DesktopFiles.Refresh(path);
+        }
+
+        public static void SetVisible(Folder f, bool show)
+        {
+            string path = Locate(f);
+            if (path == null) Write(f, show);
+            else DesktopFiles.SetHidden(path, !show);
+        }
+
+        public static void Delete(Folder f)
+        {
+            string path = Locate(f);
+            if (path == null) return;
+            File.SetAttributes(path, FileAttributes.Normal);
+            File.Delete(path);
+            f.shortcut = null;
+        }
+
+        // Removes shortcuts of folders that no longer exist, and icon files nothing uses.
+        public static void Clean(Config c)
+        {
+            foreach (string path in Directory.GetFiles(DesktopFiles.UserDesktop, "*.lnk"))
+            {
+                string key = KeyOf(path);
+                if (key == null || (c.realIcons && c.folders.Any(f => Opens(key, f)))) continue;
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+            }
+            if (!c.realIcons) foreach (Folder f in c.folders) f.shortcut = null;
+
+            if (!Directory.Exists(IconDir)) return;
+            var used = new HashSet<string>(c.realIcons ? c.folders.Select(f => IconName(f)) : new string[0], StringComparer.OrdinalIgnoreCase);
+            foreach (string file in Directory.GetFiles(IconDir, "*.ico"))
+                if (Regex.IsMatch(Path.GetFileName(file), "^[0-9a-f]{8}\\.ico$") && !used.Contains(Path.GetFileName(file)))
+                    try { File.Delete(file); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+        }
+
+        // A new name when the contents change, so Explorer's icon cache is not stale.
+        static string IconName(Folder f)
+        {
+            uint hash = 2166136261;
+            foreach (char ch in f.id + "|" + string.Join("|", f.apps.ToArray())) hash = unchecked((hash ^ ch) * 16777619);
+            return hash.ToString("x8") + ".ico";
+        }
+
+        // Draws the first four app icons into an .ico file (a PNG inside an icon header).
+        static string IconFile(Folder f)
+        {
+            string file = Path.Combine(IconDir, IconName(f));
+            var visual = new DrawingVisual();
+            using (DrawingContext dc = visual.RenderOpen())
+            {
+                dc.DrawRoundedRectangle(Ui.Panel, new Pen(Ui.Edge, 3), new Rect(8, 8, 240, 240), 48, 48);
+                int i = 0;
+                foreach (string app in f.apps.Take(4))
+                {
+                    ImageSource img = Native.IconFor(app);
+                    if (img != null) dc.DrawImage(img, new Rect(30 + (i % 2) * 104, 30 + (i / 2) * 104, 92, 92));
+                    i++;
+                }
+            }
+            var bitmap = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(bitmap));
+            var data = new MemoryStream();
+            png.Save(data);
+
+            Directory.CreateDirectory(IconDir);
+            using (var w = new BinaryWriter(File.Create(file)))
+            {
+                w.Write((short)0); w.Write((short)1); w.Write((short)1);
+                w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+                w.Write((short)1); w.Write((short)32);
+                w.Write((int)data.Length); w.Write(22);
+                w.Write(data.ToArray());
+            }
+            return file;
+        }
+    }
+}

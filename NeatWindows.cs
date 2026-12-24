@@ -25,10 +25,12 @@ namespace NeatWindows
 {
     public class Folder
     {
+        public string id { get; set; }           // stays the same when the folder is renamed
         public string name { get; set; }
         public double x { get; set; }
         public double y { get; set; }
         public List<string> apps { get; set; }
+        public string shortcut { get; set; }     // its desktop shortcut in realIcons mode
     }
 
     public class Config
@@ -39,6 +41,7 @@ namespace NeatWindows
         public List<Folder> folders { get; set; }
         public bool realIcons { get; set; }          // folders are real desktop shortcuts
         public List<string> hidden { get; set; }     // desktop files hidden by NeatWindows
+        public Dictionary<string, string> ids { get; set; }   // file IDs, to find moved files again
 
         public static Config Load(string path)
         {
@@ -49,13 +52,25 @@ namespace NeatWindows
             if (c.visibleSeconds <= 0) c.visibleSeconds = 5;
             if (c.folders == null) c.folders = new List<Folder>();
             if (c.hidden == null) c.hidden = new List<string>();
+            if (c.holdMs < 0) c.holdMs = 0;
+            c.ids = new Dictionary<string, string>(c.ids ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+            c.folders.RemoveAll(f => f == null);
+            c.hidden.RemoveAll(h => string.IsNullOrEmpty(h));
+            var seen = new HashSet<string>();
             foreach (Folder f in c.folders)
+            {
+                if (string.IsNullOrWhiteSpace(f.name)) f.name = "Folder";
                 if (f.apps == null) f.apps = new List<string>();
+                f.apps.RemoveAll(a => string.IsNullOrEmpty(a));
+                if (string.IsNullOrEmpty(f.id) || !seen.Add(f.id)) seen.Add(f.id = NewId());
+            }
             if (!File.Exists(path)) c.Save(path);
             return c;
         }
 
-        static List<string> DefaultHotkey()
+        public static string NewId() { return Guid.NewGuid().ToString("N").Substring(0, 12); }
+
+        public static List<string> DefaultHotkey()
         {
             return new List<string> { "ControlKey", "ShiftKey", "Space" };
         }
@@ -90,10 +105,15 @@ namespace NeatWindows
             b.Append("  \"visibleSeconds\": " + js.Serialize(visibleSeconds) + ",\r\n");
             b.Append("  \"realIcons\": " + js.Serialize(realIcons) + ",\r\n");
             b.Append("  \"hidden\": " + js.Serialize(hidden) + ",\r\n");
+            b.Append("  \"ids\": " + js.Serialize(ids ?? new Dictionary<string, string>()) + ",\r\n");
             b.Append("  \"folders\": [\r\n");
             b.Append(string.Join(",\r\n", folders.Select(f => "    " + js.Serialize(f)).ToArray()));
             b.Append("\r\n  ]\r\n}\r\n");
-            File.WriteAllText(path, b.ToString());
+            // This file is the only record of what is hidden, so never leave it half written.
+            string temp = path + ".tmp";
+            File.WriteAllText(temp, b.ToString());
+            if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
+            else File.Move(temp, path);
         }
     }
 
@@ -371,28 +391,74 @@ namespace NeatWindows
     class Controller
     {
         readonly string configPath;
-        readonly Config config;
-        readonly int[] keys;
+        Config config;
+        int[] keys;
+        DateTime configWritten;
         readonly List<Tile> tiles = new List<Tile>();
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         readonly Stopwatch clock = Stopwatch.StartNew();
         Forms.NotifyIcon tray;
         FolderView view;
         bool visible, dialogOpen;
-        long heldSince = -1, hideAt;
+        bool blocked;          // another key was pressed together with the hotkey
+        long heldSince = -1, hideAt, nextConfigCheck;
 
         public Controller(string configPath)
         {
             this.configPath = configPath;
-            config = Config.Load(configPath);
-            keys = config.hotkey.Select(k => (int)(Forms.Keys)Enum.Parse(typeof(Forms.Keys), k, true)).ToArray();
-            if (config.realIcons)
-                foreach (Folder f in config.folders) Shortcuts.Write(f, configPath, false);
-            else
-                foreach (Folder f in config.folders) tiles.Add(new Tile(f, this));
+            Shortcuts.ConfigPath = configPath;
             CreateTray();
+            Apply(Config.Load(configPath));
             timer.Tick += delegate { Tick(); };
             timer.Start();
+        }
+
+        // Starts using a config: at start-up, and again after the user edited the file.
+        void Apply(Config next)
+        {
+            foreach (Tile t in tiles) t.Close();
+            tiles.Clear();
+            visible = false;
+            if (config != null)
+                foreach (string h in config.hidden)   // never forget a hidden file because of an edit
+                    if (!next.hidden.Contains(h, StringComparer.OrdinalIgnoreCase))
+                    {
+                        next.hidden.Add(h);
+                        string id;
+                        if (config.ids.TryGetValue(h, out id)) next.ids[h] = id;
+                    }
+            config = next;
+            try { keys = config.hotkey.Select(k => (int)(Forms.Keys)Enum.Parse(typeof(Forms.Keys), k, true)).ToArray(); }
+            catch (ArgumentException)
+            {
+                Tell("The hotkey in config.json is not valid. Using Ctrl+Shift+Space.");
+                keys = Config.DefaultHotkey().Select(k => (int)(Forms.Keys)Enum.Parse(typeof(Forms.Keys), k)).ToArray();
+            }
+            string text = "NeatWindows - hold " + string.Join("+", config.hotkey.ToArray());
+            tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+
+            DesktopFiles.Reconcile(config);
+            if (config.realIcons) foreach (Folder f in config.folders) Shortcuts.Write(f, false);
+            else foreach (Folder f in config.folders) tiles.Add(new Tile(f, this));
+            Shortcuts.Clean(config);
+            Save();
+        }
+
+        void ReloadIfEdited()
+        {
+            try
+            {
+                if (!File.Exists(configPath) || File.GetLastWriteTimeUtc(configPath) == configWritten) return;
+                configWritten = File.GetLastWriteTimeUtc(configPath);
+                Apply(Config.Load(configPath));
+            }
+            catch (IOException) { configWritten = DateTime.MinValue; }   // still being written; try again
+            catch (Exception ex) { Tell("config.json was not reloaded: " + ex.Message); }
+        }
+
+        public void Tell(string message)
+        {
+            tray.ShowBalloonTip(5000, "NeatWindows", message, Forms.ToolTipIcon.Info);
         }
 
         void CreateTray()
@@ -406,7 +472,6 @@ namespace NeatWindows
             tray = new Forms.NotifyIcon
             {
                 Icon = System.Drawing.SystemIcons.Application,
-                Text = "NeatWindows - hold " + string.Join("+", config.hotkey.ToArray()),
                 ContextMenu = menu,
                 Visible = true
             };
@@ -416,7 +481,7 @@ namespace NeatWindows
         {
             // Leave the folder shortcuts visible, so they can still start NeatWindows.
             if (config.realIcons)
-                foreach (Folder f in config.folders) Shortcuts.SetVisible(f, configPath, true);
+                foreach (Folder f in config.folders) Shortcuts.SetVisible(f, true);
             tray.Dispose();
         }
 
@@ -424,10 +489,19 @@ namespace NeatWindows
         {
             long now = clock.ElapsedMilliseconds;
             bool held = keys.All(k => (Native.GetAsyncKeyState(k) & 0x8000) != 0);
-            if (!held) heldSince = -1;
-            else if (heldSince < 0) heldSince = now;
+            if (!held) { heldSince = -1; blocked = false; }
+            else
+            {
+                if (heldSince < 0) heldSince = now;
+                if (OtherKeyDown()) blocked = true;   // part of another shortcut, such as Ctrl+Shift+T
+                if (!blocked && now - heldSince >= config.holdMs) Reveal();
+            }
 
-            if (held && now - heldSince >= config.holdMs) Reveal();
+            if (now >= nextConfigCheck && view == null && !dialogOpen)
+            {
+                nextConfigCheck = now + 1000;
+                ReloadIfEdited();
+            }
 
             if (!visible) return;
             // The countdown does not run while the folders are being used.
@@ -436,6 +510,22 @@ namespace NeatWindows
                 || tiles.Any(t => t.IsMouseOver || (t.ContextMenu != null && t.ContextMenu.IsOpen));
             if (inUse) KeepAlive();
             else if (now >= hideAt) HideAll();
+        }
+
+        bool OtherKeyDown()
+        {
+            for (int k = 8; k < 255; k++)   // below 8 are mouse buttons
+            {
+                if ((Native.GetAsyncKeyState(k) & 0x8000) == 0) continue;
+                // Shift, Ctrl and Alt also report a left or right key; treat those as the same key.
+                int general = k == 0xA0 || k == 0xA1 ? 0x10 : k == 0xA2 || k == 0xA3 ? 0x11 : k == 0xA4 || k == 0xA5 ? 0x12 : k;
+                bool ours = keys.Contains(k) || keys.Contains(general)
+                    || (k == 0x10 && (keys.Contains(0xA0) || keys.Contains(0xA1)))
+                    || (k == 0x11 && (keys.Contains(0xA2) || keys.Contains(0xA3)))
+                    || (k == 0x12 && (keys.Contains(0xA4) || keys.Contains(0xA5)));
+                if (!ours) return true;
+            }
+            return false;
         }
 
         public void KeepAlive()
@@ -448,6 +538,7 @@ namespace NeatWindows
             KeepAlive();
             if (visible) return;
             visible = true;
+            if (DesktopFiles.Reconcile(config)) Save();
             foreach (Tile t in tiles) t.Show();
             SetShortcutsVisible(true);
         }
@@ -455,6 +546,7 @@ namespace NeatWindows
         void HideAll()
         {
             visible = false;
+            if (DesktopFiles.Reconcile(config)) Save();
             foreach (Tile t in tiles) t.Hide();
             SetShortcutsVisible(false);
         }
@@ -462,18 +554,26 @@ namespace NeatWindows
         void SetShortcutsVisible(bool show)
         {
             if (!config.realIcons) return;
-            foreach (Folder f in config.folders) Shortcuts.SetVisible(f, configPath, show);
+            foreach (Folder f in config.folders)
+            {
+                string name = f.name, path = f.shortcut;
+                Shortcuts.SetVisible(f, show);
+                if (f.name != name || f.shortcut != path) Save();   // renamed in Explorer, or made again
+            }
         }
 
         // A message from a second copy, started by a folder shortcut or with --restore.
         public void Handle(string[] message)
         {
             if (message.Length == 1 && message[0] == "--restore") { RestoreAll(); return; }
+            if (message.Length == 1 && message[0] == "--exit") { Application.Current.Shutdown(); return; }
             if (message.Length < 2 || message[0] != "--folder") return;
-            Folder folder = config.folders.FirstOrDefault(f => f.name == message[1]);
+            Folder folder = config.folders.FirstOrDefault(f => f.id == message[1])
+                ?? config.folders.FirstOrDefault(f => f.name == message[1]);
             if (folder == null) return;
             if (message.Length > 2) { AddApps(folder, message.Skip(2)); Reveal(); return; }
             if (view != null) view.Dismiss();
+            if (DesktopFiles.Reconcile(config)) Save();
             FolderView v = new FolderView(folder, this);
             v.Closed += delegate { if (view == v) view = null; KeepAlive(); };
             view = v;
@@ -495,19 +595,25 @@ namespace NeatWindows
 
         void RestoreAll()
         {
-            DesktopFiles.RestoreAll(config);
+            List<string> missing = DesktopFiles.RestoreAll(config);
             Save();
+            if (missing.Count > 0)
+                Tell("Not found, so possibly still hidden: " + string.Join(", ", missing.Select(m => Path.GetFileName(m)).ToArray()));
         }
 
         void Changed(Folder folder)
         {
             foreach (Tile t in tiles.Where(t => t.Folder == folder)) t.RefreshPreview();
-            if (config.realIcons && config.folders.Contains(folder)) Shortcuts.Write(folder, configPath, visible);
+            if (!config.realIcons || !config.folders.Contains(folder)) return;
+            Shortcuts.Write(folder, visible);
+            Shortcuts.Clean(config);
+            Save();
         }
 
         public void Save()
         {
             config.Save(configPath);
+            configWritten = File.GetLastWriteTimeUtc(configPath);
         }
 
         public void Open(Tile tile)
@@ -561,12 +667,16 @@ namespace NeatWindows
 
         public void AddApps(Folder folder, IEnumerable<string> paths)
         {
+            var refused = new List<string>();
             foreach (string p in paths.ToList())
             {
-                if (Shortcuts.IsOurs(p)) continue;   // a folder cannot go inside a folder
+                if (Shortcuts.IsFolder(p)) continue;   // a folder cannot go inside a folder
                 if (!folder.apps.Contains(p, StringComparer.OrdinalIgnoreCase)) folder.apps.Add(p);
-                DesktopFiles.Hide(config, p, Save);
+                if (!config.ids.ContainsKey(p)) config.ids[p] = FileIds.Of(p);
+                if (!DesktopFiles.Hide(config, p, Save)) refused.Add(Path.GetFileNameWithoutExtension(p));
             }
+            if (refused.Count > 0)
+                Tell("Added, but no rights to hide the icon: " + string.Join(", ", refused.ToArray()));
             Save();
             Changed(folder);
         }
@@ -590,10 +700,10 @@ namespace NeatWindows
         {
             int n = 1;
             while (config.folders.Any(f => f.name == "Folder " + n)) n++;
-            Folder folder = new Folder { name = "Folder " + n, x = 80 + 120 * (config.folders.Count % 8), y = 200, apps = new List<string>() };
+            Folder folder = new Folder { id = Config.NewId(), name = "Folder " + n, x = 80 + 120 * (config.folders.Count % 8), y = 200, apps = new List<string>() };
             config.folders.Add(folder);
             Save();
-            if (config.realIcons) Shortcuts.Write(folder, configPath, visible);
+            if (config.realIcons) { Shortcuts.Write(folder, visible); Save(); }
             else
             {
                 Tile tile = new Tile(folder, this);
@@ -607,7 +717,8 @@ namespace NeatWindows
         {
             config.folders.Remove(folder);
             foreach (string app in folder.apps) Unfile(app);
-            Shortcuts.Delete(folder, configPath);
+            if (config.realIcons) Shortcuts.Delete(folder);
+            Shortcuts.Clean(config);
             Save();
             foreach (Tile t in tiles.Where(t => t.Folder == folder).ToList())
             {
@@ -617,157 +728,11 @@ namespace NeatWindows
         }
     }
 
-    // Hides and restores single files on the user's own desktop. Files are never moved or deleted.
-    static class DesktopFiles
-    {
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        static extern void SHChangeNotify(int ev, uint flags, string path, IntPtr unused);
-
-        public static void Refresh(string path)
-        {
-            SHChangeNotify(0x2000 /* UPDATEITEM */, 0x1005 /* PATHW | FLUSH */, path, IntPtr.Zero);
-        }
-
-        public static void SetHidden(string path, bool hide)
-        {
-            FileAttributes a = File.GetAttributes(path);
-            FileAttributes wanted = hide ? a | FileAttributes.Hidden : a & ~FileAttributes.Hidden;
-            if (a == wanted) return;
-            File.SetAttributes(path, wanted);
-            Refresh(path);
-        }
-
-        // Public Desktop items need admin rights, so only the user's desktop is handled.
-        static bool OnDesktop(string path)
-        {
-            return string.Equals(Path.GetDirectoryName(path),
-                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), StringComparison.OrdinalIgnoreCase);
-        }
-
-        static bool Exists(string path) { return File.Exists(path) || Directory.Exists(path); }
-
-        public static void Hide(Config c, string path, Action save)
-        {
-            if (!OnDesktop(path) || !Exists(path)) return;
-            if ((File.GetAttributes(path) & FileAttributes.Hidden) != 0) return;   // not ours to restore later
-            if (!c.hidden.Contains(path, StringComparer.OrdinalIgnoreCase)) c.hidden.Add(path);
-            save();   // record first, so a crash cannot lose track of the file
-            SetHidden(path, true);
-        }
-
-        public static void Unhide(Config c, string path)
-        {
-            if (!c.hidden.Contains(path, StringComparer.OrdinalIgnoreCase)) return;
-            try { if (Exists(path)) SetHidden(path, false); }
-            catch (Exception) { return; }   // keep it listed so it can be retried
-            c.hidden.RemoveAll(h => string.Equals(h, path, StringComparison.OrdinalIgnoreCase));
-        }
-
-        public static void RestoreAll(Config c)
-        {
-            foreach (string p in c.hidden.ToList()) Unhide(c, p);
-        }
-    }
-
-    // A folder as a real desktop shortcut. Explorer passes files dropped on it as arguments.
-    static class Shortcuts
-    {
-        const string Marker = "NeatWindows folder";
-
-        static string PathFor(Folder f)
-        {
-            string name = string.Join("_", f.name.Split(Path.GetInvalidFileNameChars()));
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name + ".lnk");
-        }
-
-        static dynamic Open(string path)
-        {
-            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            return shell.CreateShortcut(path);
-        }
-
-        public static bool IsOurs(string path)
-        {
-            if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return false;
-            string description = Open(path).Description;
-            return description == Marker;
-        }
-
-        public static void Write(Folder f, string configPath, bool show)
-        {
-            string path = PathFor(f);
-            if (File.Exists(path) && !IsOurs(path)) return;   // never overwrite the user's own shortcut
-            if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
-            dynamic link = Open(path);
-            link.TargetPath = Process.GetCurrentProcess().MainModule.FileName;
-            link.Arguments = "\"" + configPath + "\" --folder \"" + f.name + "\"";
-            link.Description = Marker;
-            link.IconLocation = IconFile(f, configPath) + ",0";
-            link.Save();
-            if (!show) File.SetAttributes(path, FileAttributes.Hidden);
-            DesktopFiles.Refresh(path);
-        }
-
-        public static void SetVisible(Folder f, string configPath, bool show)
-        {
-            string path = PathFor(f);
-            if (!File.Exists(path)) { Write(f, configPath, show); return; }
-            if (IsOurs(path)) DesktopFiles.SetHidden(path, !show);
-        }
-
-        public static void Delete(Folder f, string configPath)
-        {
-            string path = PathFor(f);
-            if (!IsOurs(path)) return;
-            File.SetAttributes(path, FileAttributes.Normal);
-            File.Delete(path);
-        }
-
-        // Draws the first four app icons into an .ico file (a PNG inside an icon header).
-        static string IconFile(Folder f, string configPath)
-        {
-            var visual = new DrawingVisual();
-            using (DrawingContext dc = visual.RenderOpen())
-            {
-                dc.DrawRoundedRectangle(Ui.Panel, new Pen(Ui.Edge, 3), new Rect(8, 8, 240, 240), 48, 48);
-                int i = 0;
-                foreach (string app in f.apps.Take(4))
-                {
-                    ImageSource img = Native.IconFor(app);
-                    if (img != null) dc.DrawImage(img, new Rect(30 + (i % 2) * 104, 30 + (i / 2) * 104, 92, 92));
-                    i++;
-                }
-            }
-            var bitmap = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(visual);
-            var png = new PngBitmapEncoder();
-            png.Frames.Add(BitmapFrame.Create(bitmap));
-            var data = new MemoryStream();
-            png.Save(data);
-
-            string dir = Path.Combine(Path.GetDirectoryName(configPath), "icons");
-            Directory.CreateDirectory(dir);
-            // A new name when the contents change, so Explorer's icon cache is not stale.
-            uint hash = 2166136261;
-            foreach (char ch in f.name + "|" + string.Join("|", f.apps.ToArray())) hash = unchecked((hash ^ ch) * 16777619);
-            string file = Path.Combine(dir, hash.ToString("x8") + ".ico");
-            using (var w = new BinaryWriter(File.Create(file)))
-            {
-                w.Write((short)0); w.Write((short)1); w.Write((short)1);
-                w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
-                w.Write((short)1); w.Write((short)32);
-                w.Write((int)data.Length); w.Write(22);
-                w.Write(data.ToArray());
-            }
-            return file;
-        }
-    }
-
     static class Program
     {
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
-        // NeatWindows.exe [config.json] [--folder NAME [files...]] [--restore]
+        // NeatWindows.exe [config.json] [--folder NAME [files...]] [--restore] [--exit]
         [STAThread]
         static void Main(string[] args)
         {
@@ -786,6 +751,7 @@ namespace NeatWindows
                     if (message.Length > 0) Send(id, message);
                     return;
                 }
+                if (message.Length == 1 && message[0] == "--exit") return;
                 if (message.Length == 1 && message[0] == "--restore")
                 {
                     Config c = Config.Load(path);
@@ -794,11 +760,17 @@ namespace NeatWindows
                     return;
                 }
                 Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                Controller controller;
+                Controller controller = null;
+                app.DispatcherUnhandledException += (s, e) =>
+                {
+                    File.AppendAllText(path + ".errors.log", DateTime.Now + " " + e.Exception + "\r\n");
+                    e.Handled = true;
+                    if (controller != null) controller.Tell("Something went wrong: " + e.Exception.Message);
+                };
                 try { controller = new Controller(path); }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Could not load " + path + "\n" + ex.Message, "NeatWindows");
+                    MessageBox.Show("Could not start with " + path + "\n" + ex.Message + "\n\nThe previous version is in " + path + ".bak", "NeatWindows");
                     return;
                 }
                 Listen(id, controller, app);

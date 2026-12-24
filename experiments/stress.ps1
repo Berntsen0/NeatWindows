@@ -2,7 +2,7 @@
 # drags one onto the other with the mouse, then removes both. Run build first:
 #   .\build.ps1 -out .\experiments\NeatWindows-test.exe
 $ErrorActionPreference = 'Stop'
-Add-Type -Path "$PSScriptRoot\DesktopView.cs"
+Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class In {

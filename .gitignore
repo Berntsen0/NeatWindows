@@ -3,3 +3,6 @@ config.json
 *.ico
 experiments/*.exe
 icons/
+*.tmp
+*.bak
+*.errors.log

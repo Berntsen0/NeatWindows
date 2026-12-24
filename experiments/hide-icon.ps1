@@ -1,6 +1,6 @@
 # Experiment: can one real desktop icon be hidden and brought back in place?
 # Uses a throwaway shortcut that is deleted at the end. No other icon is changed.
-Add-Type -Path "$PSScriptRoot\DesktopView.cs"
+Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 $name = 'zz NeatWindows test'
 $path = Join-Path ([Environment]::GetFolderPath('Desktop')) "$name.lnk"
 if (Test-Path -LiteralPath $path) { throw "$path already exists" }
