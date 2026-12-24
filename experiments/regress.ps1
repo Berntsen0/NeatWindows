@@ -67,7 +67,7 @@ try {
   Remove-Item -LiteralPath $c -Force; Dummy $c; WaitFor { -not (Hidden (Box).FullName) }; Reveal
   WaitFor { [In]::Windows($app.Id) -eq 0 }; Reveal; Check 'shortcut remade by an updater is hidden again' { Hidden $c }
 
-  Stop-Process -Id $app.Id; WaitFor { $app.HasExited }
+  Stop-App $app; WaitFor { $app.HasExited }
   Rename-Item -LiteralPath (Box).FullName 'zz NW box renamed.lnk'
   $script:app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
   Check 'folder icon renamed while not running: folder takes the name' { (Config).folders[0].name -eq 'zz NW box renamed' }
@@ -120,7 +120,7 @@ try {
   if (Test-Path "$cfg.errors.log") { Check 'no errors logged' $false; Get-Content "$cfg.errors.log" -TotalCount 15 }
 } finally {
   Key 0x87 $true; Key 0x86 $true; Restore-Windows
-  if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id }
+  if ($app -and -not $app.HasExited) { Stop-App $app }
   Get-ChildItem $desk, $public -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
 }
 "$($script:failed) failed, $([int]$clock.Elapsed.TotalSeconds) s"

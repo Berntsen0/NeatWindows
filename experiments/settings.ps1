@@ -96,7 +96,7 @@ try {
 } finally {
   foreach ($k in 0x85, 0x86, 0x87) { Key $k $true }
   if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 20 }
-  Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+  Stop-App $app
   Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
 }
 "$($script:failed) failed, $([int]$clock.Elapsed.TotalSeconds) s"

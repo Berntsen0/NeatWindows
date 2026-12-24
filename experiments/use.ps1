@@ -184,7 +184,7 @@ try {
 } finally {
   [In]::mouse_event(4,0,0,0,[IntPtr]::Zero); foreach ($k in 0x87, 0x11) { [In]::keybd_event($k,0,2,[IntPtr]::Zero) }
   if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 20 }
-  Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+  Stop-App $app
   Restore-Windows
   Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
   foreach ($m in Get-ChildItem $desk -Filter *.lnk) { if ($m.CreationTime -gt $began -and $sh.CreateShortcut($m.FullName).TargetPath -in @($outside) + $apps) { Remove-Item -LiteralPath $m.FullName } }

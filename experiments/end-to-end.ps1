@@ -97,7 +97,7 @@ try {
   "restore: dummy hidden=$(Hidden $dummy)"
   "errors logged: $(Test-Path "$cfg.errors.log")"
 } finally {
-  Button 4; Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+  Button 4; Stop-App $app
   Start-Process $exe -ArgumentList "`"$cfg`" --restore" -Wait   # also after a failure
   foreach ($f in $dummy, $folder, $second) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
   if ($minimized) { $shell.UndoMinimizeALL() }

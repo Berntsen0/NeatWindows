@@ -165,7 +165,7 @@ try {
 } finally {
   foreach ($k in 0x87, 0x5B, 0x44) { [In]::keybd_event($k,0,2,[IntPtr]::Zero) }
   if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 20 }
-  foreach ($p in $app, $other) { if ($p) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue } }
+  Stop-App $app; if ($other) { Stop-Process -Id $other.Id -ErrorAction SilentlyContinue }
   Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
   Restore-Windows
 }

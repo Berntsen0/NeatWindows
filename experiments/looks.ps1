@@ -47,7 +47,7 @@ try {
         foreach ($h in [In]::Of($app.Id)) { if ($h -ne $p) { Shot $h "closed$i" } }
       }
       if (Test-Path "$cfg.errors.log") { "FAIL  errors logged"; Get-Content "$cfg.errors.log" -TotalCount 8 }
-    } finally { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue; $app.WaitForExit(3000) | Out-Null }
+    } finally { Stop-App $app; $app.WaitForExit(3000) | Out-Null }
   }
 } finally { Restore-Windows }
 "$([int]$clock.Elapsed.TotalSeconds) s; pictures in $work"

@@ -78,3 +78,10 @@ function Find-InPanel($name, $id) {
 # The middle of an app's icon in the grid: above its name.
 function Get-App($name) { $r = Find-InPanel $name; if (-not $r) { throw "'$name' is not in the panel" }; @([int]($r.X + $r.Width / 2), [int]($r.Y - 26)) }
 function Get-Control($id) { $r = Find-InPanel $null $id; if (-not $r) { throw "no control '$id'" }; @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
+
+# Ends the test copy the normal way: a killed one leaves its tray icon behind until the mouse passes over it.
+function Stop-App($p) {
+  if (-not $p -or $p.HasExited) { return }
+  Start-Process $exe -ArgumentList "`"$cfg`" --exit" -Wait
+  if (-not $p.WaitForExit(5000)) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }
+}
