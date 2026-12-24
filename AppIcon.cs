@@ -12,9 +12,39 @@ namespace NeatWindows
     {
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
-        public static Icon Tray(int size)
+        public static Icon Tray(int size) { return ToIcon(Draw(size)); }
+
+        // For the quick panel: three sliders on a teal square.
+        public static Icon Panel(int size) { return ToIcon(DrawPanel(size)); }
+
+        static Bitmap DrawPanel(int size)
         {
-            using (Bitmap b = Draw(size))
+            var b = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                float u = size / 16f;
+                using (var back = new SolidBrush(Color.FromArgb(0x3F, 0xA7, 0xA0)))
+                using (GraphicsPath square = Round(0, 0, size, size, (int)Math.Round(3.5f * u)))
+                    g.FillPath(back, square);
+                using (var line = new Pen(Color.White, Math.Max(1f, 1.2f * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    float[] knobs = { 10.5f, 5.5f, 9f };
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float y = (4.25f + 3.75f * i) * u;
+                        g.DrawLine(line, 3 * u, y, 13 * u, y);
+                        g.FillEllipse(Brushes.White, knobs[i] * u - 1.7f * u, y - 1.7f * u, 3.4f * u, 3.4f * u);
+                    }
+                }
+            }
+            return b;
+        }
+
+        static Icon ToIcon(Bitmap drawn)
+        {
+            using (Bitmap b = drawn)
             {
                 IntPtr h = b.GetHicon();
                 try { using (Icon i = Icon.FromHandle(h)) return (Icon)i.Clone(); }

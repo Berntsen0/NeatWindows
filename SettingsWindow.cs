@@ -177,6 +177,19 @@ namespace NeatWindows
                 Slider("Folders stay for", 1, 30, 1, owner.Config.visibleSeconds, v => v.ToString("0.#") + " s",
                     v => { owner.Config.visibleSeconds = Math.Round(v); owner.SaveSoon(); }));
 
+            card = Section(body, "Taskbar");
+            TaskbarOptions bar = owner.Config.taskbar;
+            Row(card, "Taskbar look", "How the Windows taskbar looks while NeatWindows runs.",
+                Choice("Taskbar look", new[] { "Normal", "Clear", "Blurred" }, Array.IndexOf(TaskbarOptions.Styles, bar.style),
+                    i => { owner.Config.taskbar.style = TaskbarOptions.Styles[i]; owner.ApplyTaskbar(); owner.SaveSoon(); }));
+            CheckBox quick = Toggle("Quick panel", bar.panel);
+            Row(card, "Quick panel", "An icon by the clock for weather, volume, network and keyboard.", quick);
+            quick.Checked += delegate { owner.Config.taskbar.panel = true; owner.ApplyTaskbar(); owner.SaveSoon(); };
+            quick.Unchecked += delegate { owner.Config.taskbar.panel = false; owner.ApplyTaskbar(); owner.SaveSoon(); };
+            TextBox city = Field("Weather city", bar.city, 160);
+            city.TextChanged += delegate { owner.Config.taskbar.city = city.Text.Trim(); owner.SaveSoon(); };
+            Row(card, "Weather city", "The name is sent to open-meteo.com. Leave empty for no weather.", city);
+
             card = Section(body, "Windows");
             bool auto = false;
             string problem = null;
