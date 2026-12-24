@@ -137,6 +137,9 @@ try {
   Check 'and opens' { IsOpen }; Start-Sleep -Milliseconds 600
   To (Cell 0); Down; Start-Sleep -Milliseconds 700; Up; Click (Badge 0)
   Check 'folder disappears with its last app' { (Config).folders.Count -eq 1 -and -not (Test-Path -LiteralPath $f.shortcut) -and -not (Hidden $b) -and -not (IsOpen) }
+  Open; To $titleAt; [In]::mouse_event(8,0,0,0,[IntPtr]::Zero); [In]::mouse_event(16,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 500; Shot 'menu'
+  Key 0x26; Key 0x26 $true; Start-Sleep -Milliseconds 100; SendText '{ENTER}'      # Up: the last item
+  Check 'removing a folder brings its hidden icons back' { (Config).folders.Count -eq 0 -and -not (Hidden $a) -and -not (Test-Path "$desk\zz NW new name.lnk") }
   Check 'no errors logged' { -not (Test-Path "$cfg.errors.log") }
 } finally {
   [In]::mouse_event(4,0,0,0,[IntPtr]::Zero)

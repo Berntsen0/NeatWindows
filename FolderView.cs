@@ -171,6 +171,11 @@ namespace NeatWindows
             title.VerticalAlignment = VerticalAlignment.Center;
             title.Cursor = Cursors.IBeam;
             title.ToolTip = "Click to rename";
+            title.ContextMenu = new ContextMenu();
+            title.ContextMenu.Items.Add(Ui.Item("Rename", () => Later(BeginRename)));
+            title.ContextMenu.Items.Add(Ui.Item("Edit folder", () => BeginEdit()));
+            title.ContextMenu.Items.Add(new Separator());
+            title.ContextMenu.Items.Add(Ui.Item("Remove folder (its icons return to the desktop)", () => CloseThen(() => owner.RemoveFolder(folder))));
             title.MouseLeftButtonDown += (s, e) => { e.Handled = true; BeginRename(); };
 
             titleBox.FontSize = 30;
