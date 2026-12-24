@@ -115,6 +115,7 @@ namespace NeatWindows
             page = FoldersPage;
             nav.SelectedIndex = FoldersPage;
             Build();
+            scroll.ScrollToTop();
         }
 
         // Reads everything again: the settings file was edited, or a folder was changed elsewhere.
@@ -385,8 +386,6 @@ namespace NeatWindows
                     var js = new JavaScriptSerializer();
                     Look copy = js.Deserialize<Look>(js.Serialize(now));
                     copy.tileStyle = Look.TileStyles[i];
-                    holders[i].Width = Math.Max(108, copy.tileSize + 20);
-                    holders[i].Height = copy.tileSize + 44;
                     holders[i].Child = Preview(sample, copy, copy.tileSize);
                     ((FrameworkElement)holders[i].Child).VerticalAlignment = VerticalAlignment.Center;
                     ((FrameworkElement)holders[i].Child).HorizontalAlignment = HorizontalAlignment.Center;
@@ -413,7 +412,7 @@ namespace NeatWindows
             {
                 string name = char.ToUpper(Look.TileStyles[i][0]) + Look.TileStyles[i].Substring(1);
                 // A dark backdrop stands in for the wallpaper.
-                var holder = new Border { CornerRadius = new CornerRadius(6), Background = Theme.Frozen(Color.FromRgb(52, 72, 96)) };
+                var holder = new Border { Width = 132, Height = 156, CornerRadius = new CornerRadius(6), Background = Theme.Frozen(Color.FromRgb(52, 72, 96)) };
                 holders.Add(holder);
                 var item = new StackPanel();
                 item.Children.Add(holder);
@@ -491,6 +490,11 @@ namespace NeatWindows
                 folderList.Items.Add(item);
                 if (f.id == selectedId) folderList.SelectedItem = item;
             }
+            if (folderList.SelectedItem != null)
+            {
+                ListBox scrolled = folderList;
+                Dispatcher.BeginInvoke(new Action(() => scrolled.ScrollIntoView(scrolled.SelectedItem)), DispatcherPriority.Loaded);
+            }
             // A short list must not swallow the mouse wheel.
             ListBox list = folderList;
             list.PreviewMouseWheel += (s, e) =>
@@ -544,7 +548,8 @@ namespace NeatWindows
         void RefreshLine()
         {
             Folder f = Selected();
-            var item = folderList == null ? null : folderList.SelectedItem as ListBoxItem;
+            // By id: the list may already have another row selected.
+            var item = folderList == null ? null : folderList.Items.Cast<ListBoxItem>().FirstOrDefault(i => (string)i.Tag == selectedId);
             if (f == null || item == null) return;
             item.Content = FolderLine(f);
             AutomationProperties.SetName(item, f.name);
@@ -1074,6 +1079,7 @@ namespace NeatWindows
     <Setter Property='Focusable' Value='False'/>
     <Setter Property='Margin' Value='-8,8,-8,0'/>
     <Setter Property='ScrollViewer.HorizontalScrollBarVisibility' Value='Disabled'/>
+    <Setter Property='ItemsPanel'><Setter.Value><ItemsPanelTemplate><StackPanel/></ItemsPanelTemplate></Setter.Value></Setter>
     <Setter Property='ItemContainerStyle'><Setter.Value>
       <Style TargetType='ListBoxItem' BasedOn='{StaticResource Segment}'>
         <Setter Property='Padding' Value='8,6'/>
