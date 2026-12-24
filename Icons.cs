@@ -129,7 +129,21 @@ namespace NeatWindows
                 if (ext == ".url") return FromUrl(path, pixels, sources);
                 if (ext == ".ico") return FromLocation(path, 0, pixels, sources) ?? FromShell(path, pixels);
             }
-            return FromShell(path, pixels);
+            return FromFile(path, pixels, sources);
+        }
+
+        static BitmapSource FromFile(string path, int pixels, List<string> sources)
+        {
+            return SmallExe(path, pixels, sources) ?? FromShell(path, pixels);
+        }
+
+        // The shell stretches a 32 px program icon to 48, and frames small ones on a large canvas.
+        // Programs with nothing bigger than 64 px are therefore read directly, at their real size.
+        static BitmapSource SmallExe(string path, int pixels, List<string> sources)
+        {
+            if (Extension(path) != ".exe" || !File.Exists(path)) return null;
+            int largest = LargestIn(path, 0);
+            return largest > 0 && largest <= 64 ? FromLocation(path, 0, pixels, sources) : null;
         }
 
         static BitmapSource FromLink(string path, int pixels, List<string> sources)
@@ -160,10 +174,12 @@ namespace NeatWindows
                 BitmapSource img = null;
                 if (!string.IsNullOrEmpty(own)) img = FromLocation(own, index, pixels, sources);
                 // 2. The target, by ID list (also covers Store apps, which have no file path).
-                if (img == null && pidl != IntPtr.Zero) img = FromPidl(pidl, pixels);
+                if (img == null && !string.IsNullOrEmpty(target)) img = SmallExe(target, pixels, sources);
+                if (img == null && pidl != IntPtr.Zero) img = FromPidl(pidl, pixels, string.IsNullOrEmpty(target));
                 if (img == null && !string.IsNullOrEmpty(target) && (File.Exists(target) || Directory.Exists(target)))
                     img = FromShell(target, pixels);
-                // 3. Nothing usable: the placeholder is better than the shell's arrowed or blank icon.
+                // A dead target usually still has an ID list, and then shows the generic program icon.
+                // With nothing at all, the caller draws the placeholder.
                 return img;
             }
             finally
@@ -318,18 +334,18 @@ namespace NeatWindows
             Guid iid = typeof(IShellItemImageFactory).GUID;
             IShellItemImageFactory factory;
             if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out factory) != 0 || factory == null) return null;
-            return FromFactory(factory, pixels);
+            return FromFactory(factory, pixels, false);
         }
 
-        static BitmapSource FromPidl(IntPtr pidl, int pixels)
+        static BitmapSource FromPidl(IntPtr pidl, int pixels, bool app)
         {
             Guid iid = typeof(IShellItemImageFactory).GUID;
             IShellItemImageFactory factory;
             if (SHCreateItemFromIDList(pidl, ref iid, out factory) != 0 || factory == null) return null;
-            return FromFactory(factory, pixels);
+            return FromFactory(factory, pixels, app);
         }
 
-        static BitmapSource FromFactory(IShellItemImageFactory factory, int pixels)
+        static BitmapSource FromFactory(IShellItemImageFactory factory, int pixels, bool app)
         {
             IntPtr bitmap = IntPtr.Zero;
             try
@@ -341,7 +357,7 @@ namespace NeatWindows
                 int w, h;
                 byte[] data = Read(bitmap, out w, out h);
                 if (data == null) return null;
-                if (w >= 96 && w == h) data = CropTiny(data, ref w, ref h);
+                if (w >= 96 && w == h) data = app ? CropPlate(data, ref w, ref h) : CropTiny(data, ref w, ref h);
                 return Finish(data, w, h, pixels);
             }
             finally
@@ -415,6 +431,34 @@ namespace NeatWindows
                     y0 = Math.Max(0, Math.Min(h - side, (top + bottom + 1 - side) / 2));
                 }
             }
+            return Cut(data, ref w, ref h, x0, y0, side);
+        }
+
+        // Store apps come back as a small logo on a large plain plate. Trim the plate, keeping its
+        // colour, until the logo fills about as much of it as it does at small shell sizes.
+        static byte[] CropPlate(byte[] data, ref int w, ref int h)
+        {
+            if (data[3] != 255) return CropTiny(data, ref w, ref h);   // no plate
+            int left = w, top = h, right = -1, bottom = -1;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = (y * w + x) * 4, difference = 0;
+                    for (int c = 0; c < 4; c++) difference += Math.Abs(data[i + c] - data[c]);
+                    if (difference <= 24) continue;
+                    left = Math.Min(left, x); right = Math.Max(right, x);
+                    top = Math.Min(top, y); bottom = Math.Max(bottom, y);
+                }
+            if (right < 0) return data;
+            int side = (int)(Math.Max(right - left + 1, bottom - top + 1) / 0.7);
+            if (side >= w) return data;
+            int x0 = Math.Max(0, Math.Min(w - side, (left + right + 1 - side) / 2));
+            int y0 = Math.Max(0, Math.Min(h - side, (top + bottom + 1 - side) / 2));
+            return Cut(data, ref w, ref h, x0, y0, side);
+        }
+
+        static byte[] Cut(byte[] data, ref int w, ref int h, int x0, int y0, int side)
+        {
             byte[] cut = new byte[side * side * 4];
             for (int y = 0; y < side; y++) Buffer.BlockCopy(data, ((y0 + y) * w + x0) * 4, cut, y * side * 4, side * 4);
             w = h = side;

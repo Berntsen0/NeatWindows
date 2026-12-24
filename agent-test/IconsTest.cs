@@ -78,7 +78,7 @@ namespace NeatWindows
             Directory.CreateDirectory(dir);
             Func<string, string> at = n => System.IO.Path.Combine(dir, n);
             string sys = Env(Environment.SpecialFolder.System), win = Env(Environment.SpecialFolder.Windows);
-            foreach (int s in new int[] { 32, 48 })
+            foreach (int s in new int[] { 32, 48, 64 })
             {
                 WriteIco(at("only" + s + ".ico"), s);
                 string exe = at("only" + s + ".exe");
@@ -96,6 +96,8 @@ namespace NeatWindows
             Link(at("negative.lnk"), System.IO.Path.Combine(sys, "notepad.exe"), System.IO.Path.Combine(sys, "imageres.dll") + ",-1024");
             Link(at("custom32.lnk"), System.IO.Path.Combine(sys, "notepad.exe"), at("only32.ico") + ",0");
             Link(at("store calc.lnk"), "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", null);
+            Link(at("store photos.lnk"), "shell:AppsFolder\\Microsoft.Windows.Photos_8wekyb3d8bbwe!App", null);
+            Link(at("store settings.lnk"), "shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", null);
             Link(at("folder.lnk"), win, null);
             Link(at("broken.lnk"), at("does not exist.exe"), null);
             File.WriteAllText(at("game.url"), "[InternetShortcut]\r\nURL=steam://rungameid/1\r\nIconFile=" + at("only48.ico") + "\r\nIconIndex=0\r\n");
@@ -113,8 +115,8 @@ namespace NeatWindows
             add(System.IO.Path.Combine(sys, "cmd.exe"));
             add(System.IO.Path.Combine(win, "explorer.exe"));
             add(win);
-            foreach (string n in new string[] { "only32.exe", "only48.exe", "link to only32.lnk", "link to only48.lnk", "only32.ico",
-                "custom.lnk", "negative.lnk", "custom32.lnk", "store calc.lnk", "folder.lnk", "broken.lnk", "game.url", "web.url",
+            foreach (string n in new string[] { "only32.exe", "only48.exe", "only64.exe", "link to only32.lnk", "link to only48.lnk", "link to only64.lnk", "only32.ico",
+                "custom.lnk", "negative.lnk", "custom32.lnk", "store calc.lnk", "store photos.lnk", "store settings.lnk", "folder.lnk", "broken.lnk", "game.url", "web.url",
                 "document.txt", "hidden file.txt", "missing thing.exe" }) add(at(n));
             List<string> menu = Find(System.IO.Path.Combine(Env(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\Windows\Start Menu\Programs"), "*.lnk");
             for (int i = 0; i < menu.Count; i += Math.Max(1, menu.Count / 16)) add(menu[i]);
