@@ -335,7 +335,9 @@ namespace NeatWindows
             this.configPath = configPath;
             Shortcuts.ConfigPath = configPath;
             CreateTray();
-            Apply(Config.Load(configPath));
+            Config first = Config.Load(configPath);
+            configWritten = File.GetLastWriteTimeUtc(configPath);
+            Apply(first);
             timer.Tick += delegate { Tick(); };
             timer.Start();
         }
@@ -370,7 +372,8 @@ namespace NeatWindows
             Shortcuts.Clean(config);
             // Only for the normal config, so test copies leave the menu alone.
             if (Path.GetDirectoryName(configPath) + "\\" == AppDomain.CurrentDomain.BaseDirectory) Shortcuts.WriteSendTo(config.realIcons);
-            Save();
+            // If the file was edited again since it was read, leave it: it is reloaded in a second.
+            if (!File.Exists(configPath) || File.GetLastWriteTimeUtc(configPath) == configWritten) Save();
         }
 
         void ReloadIfEdited()
@@ -528,9 +531,16 @@ namespace NeatWindows
 
         public void Rename(Folder folder, string name)
         {
+            // Explorer sometimes gives a renamed icon another place, so watch it for a moment.
+            string old = folder.shortcut;
+            var at = new DesktopView.POINT();
+            bool found = false;
+            try { found = old != null && DesktopView.FindOnScreen(old, out at); }
+            catch (Exception) { }
             folder.name = name;
             Changed(folder);
             Save();
+            if (found && folder.shortcut != old) PlaceWhenShown(folder.shortcut, new System.Drawing.Point(at.x + 24, at.y + 24), old);
         }
 
         public void Reorder(Folder folder, List<string> apps)
@@ -612,20 +622,33 @@ namespace NeatWindows
             Unfile(app);
             Save();
             Changed(folder);
-            if (dropPx != null && DesktopFiles.OnDesktop(app)) PlaceWhenShown(app, dropPx.Value);
+            if (dropPx != null && DesktopFiles.OnDesktop(app)) PlaceWhenShown(app, dropPx.Value, null);
         }
 
-        // Explorer needs a moment before a new or unhidden icon can be moved.
-        void PlaceWhenShown(string path, System.Drawing.Point px)
+        // Explorer needs a moment before a new or unhidden icon can be moved. If after is given, waits
+        // until that icon is gone, because its place is not free before that.
+        void PlaceWhenShown(string path, System.Drawing.Point px, string after)
         {
-            int tries = 0;
+            int tries = 0, moves = 0, steady = 0;
             var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             wait.Tick += delegate
             {
-                bool done = false;
-                try { done = DesktopView.MoveToScreen(path, px.X - 24, px.Y - 24); }
+                // Explorer may place it once more after a second or two, so watch until it stays.
+                try
+                {
+                    DesktopView.POINT p;
+                    if ((after == null || !DesktopView.FindOnScreen(after, out p)) && DesktopView.FindOnScreen(path, out p))
+                    {
+                        if (Math.Abs(p.x + 24 - px.X) < 60 && Math.Abs(p.y + 24 - px.Y) < 60) steady++;
+                        else
+                        {
+                            steady = 0;
+                            if (moves++ < 5) DesktopView.MoveToScreen(path, px.X - 24, px.Y - 24);
+                        }
+                    }
+                }
                 catch (Exception) { }   // Explorer is restarting or busy
-                if (done || ++tries > 40) wait.Stop();
+                if (steady > 18 || ++tries > 50) wait.Stop();
             };
             wait.Start();
         }
@@ -645,7 +668,7 @@ namespace NeatWindows
             Folder folder = Add(Naming.Suggest(files));
             AddApps(folder, files);
             Reveal();
-            if (at != null && folder.shortcut != null) PlaceWhenShown(folder.shortcut, at.Value);
+            if (at != null && folder.shortcut != null) PlaceWhenShown(folder.shortcut, at.Value, files[0]);
             OpenView(folder, at ?? Forms.Cursor.Position);
         }
 

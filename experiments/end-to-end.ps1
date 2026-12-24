@@ -6,6 +6,9 @@ Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class In {
+  [StructLayout(LayoutKind.Sequential)] struct LII { public uint size, time; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
+  public static double Idle() { var i = new LII { size = 8 }; GetLastInputInfo(ref i); return unchecked((uint)Environment.TickCount - i.time) / 1000.0; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, IntPtr e);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -13,6 +16,8 @@ public static class In {
 }
 "@
 [In]::SetProcessDPIAware() | Out-Null
+$idle = [Diagnostics.Stopwatch]::StartNew()
+while ([In]::Idle() -lt 6) { if ($idle.Elapsed.TotalSeconds -gt 40) { 'SKIPPED: the PC is in use'; exit 2 }; Start-Sleep -Milliseconds 500 }
 $exe = "$PSScriptRoot\NeatWindows-test.exe"
 $work = Join-Path $env:TEMP 'neatwindows-e2e'; New-Item -ItemType Directory -Force $work | Out-Null
 $cfg = "$work\config.json"
@@ -20,12 +25,12 @@ $desk = [Environment]::GetFolderPath('Desktop')
 $dummy = "$desk\zz NW dummy.lnk"; $folder = "$desk\zz NW folder.lnk"
 foreach ($f in $dummy, $folder) { if (Test-Path -LiteralPath $f) { throw "$f already exists" } }
 
-'{"visibleSeconds":8,"realIcons":true,"folders":[{"name":"zz NW folder","apps":["C:\\Windows\\System32\\notepad.exe"]}]}' | Set-Content $cfg -Encoding ascii
+'{"hotkey":["F24"],"holdMs":300,"visibleSeconds":4,"realIcons":true,"folders":[{"name":"zz NW folder","apps":["C:\\Windows\\System32\\notepad.exe"]}]}' | Set-Content $cfg -Encoding ascii
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($dummy); $s.TargetPath = "$env:WINDIR\System32\charmap.exe"; $s.Save()
 
 function Find($p) { [DesktopView]::Icons() | Where-Object { $_.Path -eq $p } }
 function Hidden($p) { [bool]((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::Hidden) }
-function Hold { foreach ($k in 0x11,0x10,0x20) { [In]::keybd_event($k,0,0,0) }; Start-Sleep -Milliseconds 700; foreach ($k in 0x11,0x10,0x20) { [In]::keybd_event($k,0,2,0) } }
+function Hold { foreach ($k in 0x87) { [In]::keybd_event($k,0,0,0) }; Start-Sleep -Milliseconds 700; foreach ($k in 0x87) { [In]::keybd_event($k,0,2,0) } }
 function WaitFor($test) { $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (& $test) -and $t.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 100 }; $t.ElapsedMilliseconds }
 # Screen point in the middle of the icon picture.
 function Spot($i) { $p = New-Object DesktopView+POINT; $p.x = $i.X + 24; $p.y = $i.Y + 24; [DesktopView]::ClientToScreen([DesktopView]::List(), [ref]$p) | Out-Null; $p }
@@ -67,10 +72,10 @@ try {
   if ([DesktopView]::WindowFromPoint($at) -ne [DesktopView]::List()) { throw 'desktop is covered; not clicking' }
   [In]::SetCursorPos($at.x, $at.y) | Out-Null; Start-Sleep -Milliseconds 200
   Button 2; Button 4; Start-Sleep -Milliseconds 80; Button 2; Button 4
-  Start-Sleep 3
+  Start-Sleep 2
   Add-Type -AssemblyName System.Drawing, System.Windows.Forms
   $b = New-Object Drawing.Bitmap 560, 300
-  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($at.x - 50, $at.y - 40, 0, 0, $b.Size); $b.Save("$work\opened.png"); $g.Dispose(); $b.Dispose()
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($at.x - 50, $at.y - 40, 0, 0, $b.Size); $scr = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position).Bounds; $b.Dispose(); $g.Dispose(); $b = New-Object Drawing.Bitmap $scr.Width, $scr.Height; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($scr.Location, [Drawing.Point]::Empty, $scr.Size); $b.Save("$work\opened.png"); $g.Dispose(); $b.Dispose()
   [Windows.Forms.SendKeys]::SendWait('{ESC}')
   "monitors: $(([Windows.Forms.Screen]::AllScreens | ForEach-Object { $_.Bounds.ToString() }) -join '  ')"
 

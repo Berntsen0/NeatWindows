@@ -157,7 +157,7 @@ namespace NeatWindows
             else if (!NameFits(path, f.name))
             {
                 string renamed = FreePath(f.name);
-                File.Move(path, renamed);
+                DesktopFiles.Rename(path, renamed);
                 path = renamed;
             }
             f.shortcut = path;
@@ -214,7 +214,10 @@ namespace NeatWindows
         static string IconName(Folder f)
         {
             uint hash = 2166136261;
-            foreach (char ch in "v2|" + f.id + "|" + string.Join("|", f.apps.ToArray())) hash = unchecked((hash ^ ch) * 16777619);
+            string contents = "v2|" + f.id;
+            foreach (string app in f.apps.Take(9))
+                contents += "|" + app + (app.StartsWith(@"\\") ? "" : File.GetLastWriteTimeUtc(app).Ticks.ToString());
+            foreach (char ch in contents) hash = unchecked((hash ^ ch) * 16777619);
             return hash.ToString("x8") + ".ico";
         }
 
@@ -222,6 +225,7 @@ namespace NeatWindows
         static string IconFile(Folder f)
         {
             string file = Path.Combine(IconDir, IconName(f));
+            if (File.Exists(file)) return file;   // same contents; Explorer may be reading it right now
             var visual = new DrawingVisual();
             using (DrawingContext dc = visual.RenderOpen())
             {
@@ -241,7 +245,8 @@ namespace NeatWindows
             png.Save(data);
 
             Directory.CreateDirectory(IconDir);
-            using (var w = new BinaryWriter(File.Create(file)))
+            string temp = file + ".tmp";
+            using (var w = new BinaryWriter(File.Create(temp)))
             {
                 w.Write((short)0); w.Write((short)1); w.Write((short)1);
                 w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
@@ -249,6 +254,7 @@ namespace NeatWindows
                 w.Write((int)data.Length); w.Write(22);
                 w.Write(data.ToArray());
             }
+            File.Move(temp, file);
             return file;
         }
     }

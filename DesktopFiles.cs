@@ -85,7 +85,7 @@ namespace NeatWindows
     static class DesktopFiles
     {
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        static extern void SHChangeNotify(int ev, uint flags, string path, IntPtr unused);
+        static extern void SHChangeNotify(int ev, uint flags, string path, string newPath);
 
         public static readonly string UserDesktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         public static readonly string PublicDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
@@ -110,7 +110,14 @@ namespace NeatWindows
 
         public static void Refresh(string path)
         {
-            SHChangeNotify(0x2000 /* UPDATEITEM */, 0x1005 /* PATHW | FLUSH */, path, IntPtr.Zero);
+            SHChangeNotify(0x2000 /* UPDATEITEM */, 0x1005 /* PATHW | FLUSH */, path, null);
+        }
+
+        // Without the notice, Explorer gives the renamed icon another place on the desktop.
+        public static void Rename(string path, string newPath)
+        {
+            File.Move(path, newPath);
+            SHChangeNotify(1 /* RENAMEITEM */, 0x1005, path, newPath);
         }
 
         public static void SetHidden(string path, bool hide)

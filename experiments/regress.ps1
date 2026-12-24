@@ -85,6 +85,12 @@ try {
   $new | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
   Check 'restore: rest visible, nothing left on record' { -not (Hidden $c) -and -not (Hidden $p) -and @((Config).hidden).Count -eq 0 }
 
+  $omega = "zz NW $([char]0x3A9)mega $([char]0x6F22)"; Dummy "$desk\zz NW Omega.lnk"
+  $o = Config; $o.folders += [pscustomobject]@{ name=$omega; apps=@("$env:WINDIR\notepad.exe") }; $o.folders += [pscustomobject]@{ name='zz NW a?b'; apps=@() }; $o.folders += [pscustomobject]@{ name='zz NW a_b'; apps=@() }; WriteConfig $o
+  Check 'Unicode folder name works' { Test-Path -LiteralPath "$desk\$omega.lnk" }
+  Check 'and leaves the look-alike shortcut alone' { (New-Object -ComObject WScript.Shell).CreateShortcut("$desk\zz NW Omega.lnk").TargetPath -like '*charmap.exe' }
+  Check 'names that clean up to the same file get two icons' { (Test-Path "$desk\zz NW a_b.lnk") -and (Test-Path "$desk\zz NW a_b (2).lnk") }
+
   # Edit the config while it runs: a bad hotkey and real icons off.
   $o = Config; $o.realIcons = $false; $o.hotkey = @('NoSuchKey'); WriteConfig $o
   Check 'real icons off: folder shortcut removed' { -not (Test-Path "$desk\zz NW box renamed.lnk") }
