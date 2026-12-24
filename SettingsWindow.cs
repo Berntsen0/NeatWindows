@@ -173,6 +173,10 @@ namespace NeatWindows
             Row(card, "Hold time", "How long to hold the hotkey before the folders show.",
                 Slider("Hold time", 0, 1000, 50, owner.Config.holdMs, v => v.ToString("0") + " ms",
                     v => { owner.Config.holdMs = (int)Math.Round(v); owner.SaveSoon(); }));
+            CheckBox twice = Toggle("Double-click the desktop", owner.Config.doubleClick);
+            Row(card, "Double-click the desktop", "A double-click on an empty spot shows them too, next to the hotkey.", twice);
+            twice.Checked += delegate { owner.Config.doubleClick = true; owner.SaveSoon(); };
+            twice.Unchecked += delegate { owner.Config.doubleClick = false; owner.SaveSoon(); };
             Row(card, "Folders stay for", "How long they stay when you are not using them.",
                 Slider("Folders stay for", 1, 30, 1, owner.Config.visibleSeconds, v => v.ToString("0.#") + " s",
                     v => { owner.Config.visibleSeconds = Math.Round(v); owner.SaveSoon(); }));
@@ -622,7 +626,7 @@ namespace NeatWindows
             StackPanel card = Section(body, "NeatWindows");
             string[] how =
             {
-                "Hold the hotkey at the desktop to show your folders.",
+                "Hold the hotkey at the desktop to show your folders, or double-click an empty spot.",
                 "Double-click a folder to open it.",
                 "Drop icons on a folder to put them away.",
                 "Drag an icon out of a folder to take it back.",
