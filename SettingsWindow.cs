@@ -49,9 +49,9 @@ namespace NeatWindows
         {
             this.owner = owner;
             Title = "NeatWindows settings";
-            // Set Icon here with AppIcon.Window().
-            Width = 860;
-            Height = 600;
+            Icon = AppIcon.Window();
+            Width = 900;
+            Height = 640;
             MinWidth = 700;
             MinHeight = 460;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -329,45 +329,14 @@ namespace NeatWindows
         // A closed folder as it will look on the desktop.
         static FrameworkElement Preview(Folder folder, Look look, double size)
         {
-            // TODO: TileArt.Make
-            Color accent = Theme.AccentOf(folder);
-            var art = new Grid { Width = size, Height = size };
-            Func<double, double, double, double, Brush, double, Border> box = (x, y, w, h, fill, round) =>
-            {
-                var b = new Border
-                {
-                    Width = w * size, Height = h * size, Background = fill, CornerRadius = new CornerRadius(round * size),
-                    Margin = new Thickness(x * size, y * size, 0, 0),
-                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
-                };
-                art.Children.Add(b);
-                return b;
-            };
-            if (look.tileStyle == "folder")
-            {
-                box(0.08, 0.14, 0.38, 0.2, Theme.Frozen(Theme.Mix(accent, Colors.Black, 0.25)), 0.06);
-                box(0.08, 0.24, 0.84, 0.62, Theme.Frozen(accent), 0.08);
-            }
-            else if (look.tileStyle == "stack")
-                for (int i = 0; i < 3; i++)
-                    box(0.08 + i * 0.12, 0.08 + i * 0.12, 0.6, 0.6,
-                        Theme.Frozen(Theme.Mix(accent, Colors.Black, 0.4 - i * 0.2)), 0.12);
-            else if (look.tileStyle == "card")
-            {
-                box(0, 0, 1, 1, Theme.Solid, 0.22);
-                for (int i = 0; i < 9; i++)
-                    box(0.17 + i % 3 * 0.24, 0.17 + i / 3 * 0.24, 0.18, 0.18, Theme.Frozen(accent), 0.05);
-            }
-            else box(0.2, 0.2, 0.6, 0.6, Theme.Frozen(accent), 0.3);
-
             var all = new StackPanel();
-            all.Children.Add(art);
+            all.Children.Add(TileArt.Make(folder, look, size));
             if (look.labels == true)
                 all.Children.Add(new Border
                 {
                     Background = Theme.Plate, CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 1, 6, 2),
                     Margin = new Thickness(0, 5, 0, 0), HorizontalAlignment = HorizontalAlignment.Center,
-                    Child = new TextBlock { Text = folder.name, Foreground = Brushes.White, MaxWidth = size, TextTrimming = TextTrimming.CharacterEllipsis }
+                    Child = new TextBlock { Text = folder.name, Foreground = Brushes.White, MaxWidth = 120, TextTrimming = TextTrimming.CharacterEllipsis }
                 });
             return all;
         }
@@ -479,6 +448,7 @@ namespace NeatWindows
 
         void Folders(StackPanel body)
         {
+            if (Selected() == null && owner.Config.folders.Count > 0) selectedId = owner.Config.folders[0].id;
             shown = Signature();
             StackPanel card = Section(body, "Your folders");
             folderList = new ListBox { Style = Res("List"), MaxHeight = 210 };
@@ -509,7 +479,7 @@ namespace NeatWindows
             {
                 CommitName();
                 var before = new HashSet<string>(owner.Config.folders.Select(f => f.id));
-                owner.NewFolder();
+                owner.AddFolder();
                 Folder made = owner.Config.folders.FirstOrDefault(f => !before.Contains(f.id));
                 if (made != null) selectedId = made.id;
                 Build();
@@ -659,7 +629,7 @@ namespace NeatWindows
                 }));
             Confirm(card, "Restore all desktop icons", "Show every file that NeatWindows has hidden.",
                 "Restore", "Show all hidden files on the desktop again? Your folders stay as they are.",
-                () => owner.Handle(new[] { "--restore" }));
+                () => owner.RestoreAll());
         }
 
         // ---- Building blocks

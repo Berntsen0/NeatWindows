@@ -21,6 +21,10 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyTitle("NeatWindows")]
+[assembly: System.Reflection.AssemblyProduct("NeatWindows")]
+[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
+
 namespace NeatWindows
 {
     public class Folder
@@ -234,7 +238,22 @@ namespace NeatWindows
             timer.Tick += delegate { Tick(); };
             saveTimer.Tick += delegate { Save(); };
             timer.Start();
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemLookChanged;
             if (isNew) Tell("Hold " + string.Join(" + ", first.hotkey.ToArray()) + " at the desktop to see your folders. Click this icon for settings.");
+        }
+
+        // Windows was switched between dark and light.
+        void SystemLookChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category != Microsoft.Win32.UserPreferenceCategory.General || config.look.theme != "system") return;
+            Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                bool was = Theme.Dark;
+                Theme.Use(config.look);
+                if (Theme.Dark == was) return;
+                foreach (Tile t in tiles) t.Restyle();
+                if (settings != null) settings.Reload();
+            }));
         }
 
         // Keeps a copy of the settings for each of the last ten days it was started, as they were at that start.
@@ -398,6 +417,7 @@ namespace NeatWindows
 
         public void Dispose()
         {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemLookChanged;
             if (saveTimer.IsEnabled) Save();
             // While NeatWindows runs its shortcuts are hidden. Show them now, as a way back in.
             if (config.realIcons)
@@ -542,7 +562,7 @@ namespace NeatWindows
             v.Activate();
         }
 
-        void RestoreAll()
+        public void RestoreAll()
         {
             List<string> missing = DesktopFiles.RestoreAll(config);
             Save();
@@ -774,11 +794,40 @@ namespace NeatWindows
                 DesktopFiles.Unhide(config, app);
         }
 
-        public void NewFolder()
+        string FreeName()
         {
             int n = 1;
             while (config.folders.Any(f => f.name == "Folder " + n)) n++;
-            Folder folder = Add("Folder " + n, Forms.Cursor.Position);
+            return "Folder " + n;
+        }
+
+        // Adds an empty folder in the first free place on the main screen, without opening it.
+        public Folder AddFolder()
+        {
+            var area = Forms.Screen.PrimaryScreen.WorkingArea;
+            int step = Theme.Look.tileSize + 60;
+            var at = new System.Drawing.Point(area.Left + step, area.Top + step);
+            while (FolderNear(at, step - 10))
+            {
+                at.X += step;
+                if (at.X > area.Right - step) at = new System.Drawing.Point(area.Left + step, at.Y + step);
+                if (at.Y > area.Bottom - step) break;
+            }
+            return Add(FreeName(), at);
+        }
+
+        bool FolderNear(System.Drawing.Point px, int distance)
+        {
+            return tiles.Any(t =>
+            {
+                Point p = t.PointToScreen(Tile.PictureMiddle(Theme.Look));
+                return Math.Abs(p.X - px.X) < distance && Math.Abs(p.Y - px.Y) < distance;
+            });
+        }
+
+        public void NewFolder()
+        {
+            Folder folder = Add(FreeName(), Forms.Cursor.Position);
             Reveal();
             OpenView(folder, Forms.Cursor.Position);
         }
