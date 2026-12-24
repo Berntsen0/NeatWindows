@@ -284,11 +284,11 @@ namespace NeatWindows
         void Paint()
         {
             Color accent = Theme.AccentOf(Folder);
-            frame.Background = dropping ? Theme.Frozen(Theme.Alpha(accent, 120))
+            frame.Background = dropping ? Theme.Frozen(Theme.Alpha(accent, 180))
                 : selected ? Theme.Selected(Folder)
                 : hovered ? Theme.Frozen(Color.FromArgb(34, 255, 255, 255))
                 : Theme.Hit;
-            frame.BorderBrush = dropping ? Theme.Frozen(Theme.Mix(accent, Colors.White, 0.4))
+            frame.BorderBrush = dropping ? Theme.Frozen(Theme.Mix(accent, Colors.White, 0.75))
                 : selected ? Theme.SelectedLine(Folder)
                 : Brushes.Transparent;
             Animate(lift, TranslateTransform.YProperty, hovered && !dropping ? -2 : 0);
@@ -297,14 +297,17 @@ namespace NeatWindows
             if (flap != null) Animate(flap, ScaleTransform.ScaleYProperty, dropping ? 0.78 : 1);
         }
 
+        // Is all animation off?
+        static bool Still { get { return Theme.Look.fadeMs == 0 || !SystemParameters.ClientAreaAnimation; } }
+
         static void Animate(Animatable what, DependencyProperty property, double to)
         {
-            if (Theme.Look.fadeMs == 0 || !SystemParameters.ClientAreaAnimation)
+            if (Still)
             {
                 what.BeginAnimation(property, null);
                 what.SetValue(property, to);
             }
-            else if ((double)what.GetValue(property) != to)
+            else if (what.HasAnimatedProperties || (double)what.GetValue(property) != to)
                 what.BeginAnimation(property, new DoubleAnimation(to, TimeSpan.FromMilliseconds(100)));
         }
 
@@ -323,6 +326,13 @@ namespace NeatWindows
         {
             fades++;
             DesktopLayer.Place(this);
+            if (Still)
+            {
+                BeginAnimation(OpacityProperty, null);
+                Opacity = 1;
+                Show();
+                return;
+            }
             Show();
             BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(Theme.Look.fadeMs)));
         }
@@ -332,6 +342,13 @@ namespace NeatWindows
             selected = hovered = dropping = false;
             Paint();
             int number = ++fades;
+            if (Still)
+            {
+                BeginAnimation(OpacityProperty, null);
+                Opacity = 0;
+                Hide();
+                return;
+            }
             var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(Theme.Look.fadeMs));
             fade.Completed += delegate { if (number == fades && !owner.Visible) Hide(); };
             BeginAnimation(OpacityProperty, fade);
@@ -368,6 +385,8 @@ namespace NeatWindows
             flap = front == null ? null : new ScaleTransform();
             if (front != null) front.RenderTransform = flap;
             Paint();
+            // Changed while hidden: draw it now, so that the next reveal stays instant.
+            if (IsLoaded && !IsVisible && !owner.Visible) WarmUp();
         }
 
         void Open()
