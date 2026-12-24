@@ -20,6 +20,7 @@ public static class In {
 }
 "@
 [In]::SetProcessDPIAware() | Out-Null
+[Windows.Forms.Cursor]::Position = New-Object Drawing.Point 300, 700   # folders stay while the mouse is over them
 if (-not (Wait-Idle 5 25)) { 'SKIPPED: the PC is in use'; exit 2 }
 $exe = "$PSScriptRoot\NeatWindows-test.exe"; $work = Join-Path $env:TEMP 'neatwindows-settings'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
