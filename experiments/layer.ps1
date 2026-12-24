@@ -31,11 +31,9 @@ public static class In {
   public static uint At(int x, int y) { return Pid(WindowFromPoint(new PT { x=x, y=y })); }
   static string Class(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
   public static List<IntPtr> Of(uint pid) { var l = new List<IntPtr>(); EnumWindows((h, x) => { if (Pid(h) == pid && IsWindowVisible(h)) l.Add(h); return true; }, IntPtr.Zero); return l; }
-  public static bool Big(uint pid) { return Of(pid).Exists(h => { RC r; GetWindowRect(h, out r); return r.R - r.L > 800; }); }
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
   public static bool Dialog(uint pid) { return Of(pid).Exists(h => Class(h) == "#32770"); }
   public static IntPtr[] Menus(uint pid) { return Of(pid).FindAll(h => Class(h) == "#32768").ToArray(); }
-  public static bool BigAt(int x, int y) { RC r; GetWindowRect(WindowFromPoint(new PT { x=x, y=y }), out r); return r.R - r.L > 800; }
   static IntPtr Handle(IntPtr w) { return SendMessage(w, 0x1E1, IntPtr.Zero, IntPtr.Zero); }
   public static string[] Items(IntPtr w) { var m = Handle(w); var l = new List<string>(); for (int i = 0; i < GetMenuItemCount(m); i++) { var s = new StringBuilder(200); GetMenuString(m, (uint)i, s, 200, 0x400); l.Add((GetSubMenu(m, i) != IntPtr.Zero ? "> " : "") + s.ToString().Replace("&", "")); } return l.ToArray(); }
   public static int[] Middle(IntPtr w, int i) { RC r; GetMenuItemRect(IntPtr.Zero, Handle(w), (uint)i, out r); return new[] { (r.L + r.R) / 2, (r.T + r.B) / 2 }; }
@@ -58,13 +56,13 @@ function To($p) { [In]::SetCursorPos($p[0], $p[1]) | Out-Null; Start-Sleep -Mill
 function Click($p, $who, $down = 2, $up = 4) { To $p; $is = [In]::At($p[0], $p[1]); if ($is -ne $who) { throw "not clicking at $p`: $(Name $is) is there" }; [In]::mouse_event($down,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 40; [In]::mouse_event($up,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
 function Key($vk) { [In]::keybd_event($vk,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [In]::keybd_event($vk,0,2,[IntPtr]::Zero); Start-Sleep -Milliseconds 80 }
 function Shown { [In]::Of($app.Id).Count }
+function First { foreach ($n in 'zz NW doc.txt', 'q.txt', 'outside.txt') { try { return Get-App $n } catch { } }; throw 'no app in the panel' }
 function Gone { WaitFor { (Shown) -eq 0 } | Out-Null }
 function OpenMenu($p) { Click $p $app.Id 8 16; WaitFor { [In]::Menus($app.Id).Count -eq 1 } | Out-Null; Start-Sleep -Milliseconds 200; $script:menu = [In]::Menus($app.Id)[0]; $script:items = [In]::Items($script:menu) }
+# Colours of the wallpaper beside the folder, in a strip without icons or windows.
+function Wall { $b = New-Object Drawing.Bitmap 180, 160; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(500, 560, 0, 0, $b.Size); $g.Dispose(); for ($x = 0; $x -lt 180; $x += 6) { for ($y = 0; $y -lt 160; $y += 6) { $b.GetPixel($x, $y).ToArgb() } }; $b.Dispose() }
 function Shot($n) { $b = New-Object Drawing.Bitmap 1400, 1000; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(580, 220, 0, 0, $b.Size); $b.Save("$work\$n.png"); $g.Dispose(); $b.Dispose() }
 
-$s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-$left = $s.X + ($s.Width - 394) / 2; $top = $s.Y + ($s.Height - 530) / 2
-function Cell($i) { @([int]($left + 81 + $i * 116), [int]($top + 129)) }
 $doc = "$desk\zz NW doc.txt"; $outside = "$work\outside.txt"; 'x' | Set-Content $doc; 'x' | Set-Content $outside
 [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; realIcons=$false; folders=@(@{ name='zz NW box'; x=700; y=500; apps=@($doc, $outside) }) } | ConvertTo-Json -Depth 5))
 # An ordinary window that covers the right half of the folder icon.
@@ -96,14 +94,18 @@ try {
   Check 'focus goes to the desktop when folders hide' { Test-DesktopFront }
 
   Key 0x87; Click $free $app.Id; Click $free $app.Id
-  Check 'double-click opens the folder' { [In]::Big($app.Id) }; Start-Sleep -Milliseconds 600
-  Check 'the opened folder is beneath the window' { [In]::At($inForm[0], $inForm[1]) -eq $other.Id -and [In]::At(400, 700) -eq $app.Id }
-  Check 'and above its own icon' { [In]::BigAt($free[0], $free[1]) }
+  Check 'double-click opens the folder' { [bool](Get-Panel) }; Start-Sleep -Milliseconds 600
+  $r = Get-PanelRect; $y = [int](($r.T + $r.B) / 2)
+  Check 'the opened folder is beneath the window' { $r.L -lt 1100 -and $r.R -gt 1200 -and [In]::At(1000, $y) -eq $other.Id -and [In]::At($r.R - 30, $y) -eq $app.Id }
+  if (Get-Process lightpaper -ErrorAction SilentlyContinue) {
+    $one = Wall; Start-Sleep -Milliseconds 700; $two = Wall
+    Check 'the wallpaper keeps moving around it' { @(0..($one.Count - 1) | Where-Object { $one[$_] -ne $two[$_] }).Count -gt 5 }
+  }
   Shot 'view'
-  Key 27; Check 'Esc closes it, desktop in front' { -not [In]::Big($app.Id) -and (Test-DesktopFront) }
+  Key 27; Check 'Esc closes it, desktop in front' { -not [bool](Get-Panel) -and (Test-DesktopFront) }
   Gone; Key 0x87; Check 'hotkey works again' { (Shown) -gt 0 }
-  Click $free $app.Id; Click $free $app.Id; WaitFor { [In]::Big($app.Id) } | Out-Null; Start-Sleep -Milliseconds 500
-  Click $inForm $other.Id; Check 'a click on the window closes the opened folder' { -not [In]::Big($app.Id) -and (Front) -eq $other.Id }
+  Click $free $app.Id; Click $free $app.Id; WaitFor { [bool](Get-Panel) } | Out-Null; Start-Sleep -Milliseconds 500
+  Click $inForm $other.Id; Check 'a click on the window closes the opened folder' { -not [bool](Get-Panel) -and (Front) -eq $other.Id }
   Gone
   # Win+D
   [In]::keybd_event(0x5B,0,0,[IntPtr]::Zero); Key 0x44; [In]::keybd_event(0x5B,0,2,[IntPtr]::Zero); Start-Sleep -Milliseconds 700
@@ -112,8 +114,8 @@ try {
   else {
 
   # The Windows menu
-  Click @(400, 700) ([In]::At(400, 700)); Key 0x87; Click $free $app.Id; Click $free $app.Id; WaitFor { [In]::Big($app.Id) } | Out-Null; Start-Sleep -Milliseconds 700
-  OpenMenu (Cell 0); $mine = $items; "      desktop file: $($mine -join ' | ')"
+  Click @(400, 700) ([In]::At(400, 700)); Key 0x87; Click $free $app.Id; Click $free $app.Id; WaitFor { [bool](Get-Panel) } | Out-Null; Start-Sleep -Milliseconds 700
+  OpenMenu (First); $mine = $items; "      desktop file: $($mine -join ' | ')"
   Check 'full menu for a desktop file' { $mine.Count -gt 10 }
   $filled = $subs = 0; $last = 0
   for ($i = 0; $i -lt $mine.Count; $i++) {
@@ -126,35 +128,35 @@ try {
   Shot 'menu'
   Check "submenus are filled ($filled of $subs)" { $subs -ge 3 -and $filled -eq $subs }
   Key 27; Key 27; WaitFor { [In]::Menus($app.Id).Count -eq 0 } | Out-Null
-  Check 'the folder stays open when the menu is dismissed' { [In]::Big($app.Id) }
-  OpenMenu (Cell 1); $theirs = $items; "      file elsewhere: $($theirs -join ' | ')"
+  Check 'the folder stays open when the menu is dismissed' { [bool](Get-Panel) }
+  OpenMenu (Get-App 'outside.txt'); $theirs = $items; "      file elsewhere: $($theirs -join ' | ')"
   "      left out: $(@($mine | Where-Object { $_ -and $theirs -notcontains $_ }) -join ', ')"
   Check 'delete, rename and cut left out for it' { @($mine | Where-Object { $_ -and $theirs -notcontains $_ }).Count -ge 3 }
   Key 27; WaitFor { [In]::Menus($app.Id).Count -eq 0 } | Out-Null
 
   # Rename and Delete from the menu, on the desktop dummy. Found by position: the last three entries are Rename, a line, Properties.
   function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
-  OpenMenu (Cell 0); Click ([In]::Middle($menu, $items.Count - 3)) $app.Id; Start-Sleep -Milliseconds 400
+  OpenMenu (First); Click ([In]::Middle($menu, $items.Count - 3)) $app.Id; Start-Sleep -Milliseconds 400
   Key 0x51; Key 13
   Check 'Rename in the menu renames the file and keeps it filed' { -not (Test-Path $doc) -and @((Config).folders[0].apps | Where-Object { $_ -like "$desk\q*" }).Count -eq 1 }
   $q = @((Config).folders[0].apps | Where-Object { $_ -like "$desk\q*" })[0]
   if ($q -and (Get-Content -LiteralPath $q) -eq 'x') {
     $bin = "$($desk.Substring(0,3))`$Recycle.Bin\$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
     $before = @(Get-ChildItem -LiteralPath $bin -Force | ForEach-Object Name); Start-Sleep -Milliseconds 300
-    OpenMenu (Cell 0); Click ([In]::Middle($menu, $items.Count - 4)) $app.Id
+    OpenMenu (First); Click ([In]::Middle($menu, $items.Count - 4)) $app.Id
     Check 'Delete in the menu deletes it and takes it out' { -not (Test-Path -LiteralPath $q) -and @((Config).folders[0].apps).Count -eq 1 -and @((Config).hidden).Count -eq 0 }
     $new = @(Get-ChildItem -LiteralPath $bin -Force | Where-Object { $before -notcontains $_.Name })
     Check 'it went to the Recycle Bin' { @($new | Where-Object Name -like '$R*').Count -eq 1 }
     $new | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
   }
-  Start-Sleep -Milliseconds 400; OpenMenu (Cell 0)
+  Start-Sleep -Milliseconds 400; OpenMenu (First)
   # Properties is the last entry.
   Click ([In]::Middle($menu, $items.Count - 1)) $app.Id
   Check 'Properties opens' { [In]::Dialog($app.Id) }; Start-Sleep -Milliseconds 500
-  Check 'in front, and the folder closed' { -not [In]::Big($app.Id) -and [In]::Title([Desk]::GetForegroundWindow()) -like '*outside*' }
+  Check 'in front, and the folder closed' { -not [bool](Get-Panel) -and [In]::Title([Desk]::GetForegroundWindow()) -like '*outside*' }
   Key 27; Check 'Properties closes' { -not [In]::Dialog($app.Id) }
-  Gone; Click @(400, 700) ([In]::At(400, 700)); Key 0x87; Click $free $app.Id; Click $free $app.Id; WaitFor { [In]::Big($app.Id) } | Out-Null; Start-Sleep -Milliseconds 700
-  Click (Cell 0) $app.Id; Click (Cell 0) $app.Id
+  Gone; Click @(400, 700) ([In]::At(400, 700)); Key 0x87; Click $free $app.Id; Click $free $app.Id; WaitFor { [bool](Get-Panel) } | Out-Null; Start-Sleep -Milliseconds 700
+  Click (First) $app.Id; Click (First) $app.Id
   Check 'an opened file comes to the front' { [In]::Title([Desk]::GetForegroundWindow()) -like '*outside*' }
   $opened = [Desk]::GetForegroundWindow(); if ([In]::Title($opened) -like '*outside*') { [In]::PostMessage($opened, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
   Check 'the file elsewhere is untouched' { Test-Path $outside }

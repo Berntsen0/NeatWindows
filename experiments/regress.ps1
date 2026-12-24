@@ -28,7 +28,7 @@ $script:failed = 0
 function Check($what, $ok) {
   if ($ok -is [scriptblock]) { $try = $ok; $t = [Diagnostics.Stopwatch]::StartNew()
     do { try { $ok = & $try } catch { $ok = $false }; if (-not $ok) { Start-Sleep -Milliseconds 100 } } while (-not $ok -and $t.ElapsedMilliseconds -lt 8000) }
-  if (-not $ok) { $script:failed++ }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
+  if (-not $ok) { $script:failed++; $what += " (in front: $([Desk]::FrontClass()))" }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
 function Hidden($p) { [bool]((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::Hidden) }
 function Shown($p) { [bool]([DesktopView]::Icons() | Where-Object { $_.Path -eq $p }) }
 function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
@@ -112,6 +112,7 @@ try {
   [IO.File]::WriteAllText($cfg, '{ broken'); Start-Sleep 2
   Check 'survives a broken config edit' { -not $app.HasExited }
   Check 'keeps a backup of the config' { Test-Path "$cfg.bak" }
+  Check 'and one for today' { (Get-Content "$work\backups\config-$(Get-Date -Format yyyy-MM-dd).json" -Raw | ConvertFrom-Json).folders.Count -gt 0 }
   Send '--exit'
   Check '--exit stops the app' { $app.HasExited }
   $still = @(Get-ChildItem $desk -Force -Filter *.lnk | Where-Object Name -notlike 'zz NW*' | ForEach-Object Name)

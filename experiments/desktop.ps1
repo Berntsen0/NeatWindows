@@ -30,9 +30,50 @@ function Show-Desktop {
   $script:shellApp = New-Object -ComObject Shell.Application
   $script:shellApp.MinimizeAll()
   Start-Sleep -Milliseconds 500
-  if (-not (Test-DesktopFront)) { [Desk]::Click(400, 700) | Out-Null }   # the minimized window can keep the focus
   $t = [Diagnostics.Stopwatch]::StartNew()
-  while (-not (Test-DesktopFront)) { if ($t.ElapsedMilliseconds -gt 4000) { throw "the desktop did not get the focus; in front: $([Desk]::FrontClass())" }; Start-Sleep -Milliseconds 50 }
+  while (-not (Test-DesktopFront)) { if ($t.ElapsedMilliseconds -gt 4000) { throw "the desktop did not get the focus; in front: $([Desk]::FrontClass())" }
+    # The first free spot: the search window of Windows can lie over the desktop, even unseen.
+    foreach ($spot in @(400, 700), @(1500, 700), @(1200, 950), @(1700, 300)) { if ([Desk]::Click($spot[0], $spot[1])) { break } }
+    Start-Sleep -Milliseconds 300 }   # the minimized window can keep the focus
   Start-Sleep -Milliseconds 400
 }
 function Restore-Windows { if ($script:shellApp) { $script:shellApp.UndoMinimizeALL(); $script:shellApp = $null } }
+
+# ---- The opened folder: a window with the folder's name as its title. Apps in it are found by their name on screen.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Panel {
+  delegate bool P(IntPtr h, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct RC { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RC r);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  public static IntPtr Of(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p != pid || !IsWindowVisible(h) || (GetWindowLong(h, -20) & 0x80) == 0) return true;
+      var c = new StringBuilder(200); GetClassName(h, c, 200);
+      if (!c.ToString().StartsWith("HwndWrapper") || GetWindowText(h, c, 200) == 0) return true;
+      found = h; return false; }, IntPtr.Zero);
+    return found; }
+  public static RC Rect(IntPtr h) { RC r; GetWindowRect(h, out r); return r; }
+}
+"@
+function Get-Panel { $h = [Panel]::Of($app.Id); if ($h -ne [IntPtr]::Zero) { $h } }
+function Get-PanelRect { [Panel]::Rect((Get-Panel)) }
+# Screen place of a text or, by automation ID, of a control in the panel.
+function Find-InPanel($name, $id) {
+  $e = [Windows.Automation.AutomationElement]::FromHandle((Get-Panel))
+  $c = if ($id) { New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty), $id }
+    else { New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name }
+  foreach ($x in $e.FindAll([Windows.Automation.TreeScope]::Descendants, $c)) { $r = $x.Current.BoundingRectangle; if ($r.Width -gt 0 -and -not $x.Current.IsOffscreen) { return $r } }
+}
+# The middle of an app's icon in the grid: above its name.
+function Get-App($name) { $r = Find-InPanel $name; if (-not $r) { throw "'$name' is not in the panel" }; @([int]($r.X + $r.Width / 2), [int]($r.Y - 26)) }
+function Get-Control($id) { $r = Find-InPanel $null $id; if (-not $r) { throw "no control '$id'" }; @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
