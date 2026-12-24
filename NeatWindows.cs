@@ -666,6 +666,12 @@ namespace NeatWindows
             return t == null ? null : t.Folder;
         }
 
+        // Marks the folder that would get a dragged app. Null for none.
+        public void ShowDropTarget(Folder target)
+        {
+            foreach (Tile t in tiles) t.ShowDropTarget(t.Folder == target);
+        }
+
         // Moves apps from one folder to another. Hidden files stay hidden.
         public void MoveApps(Folder from, List<string> apps, Folder to)
         {
@@ -782,7 +788,8 @@ namespace NeatWindows
         {
             double scale;
             using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
-            Folder folder = new Folder { id = Config.NewId(), name = name, x = px.X / scale - 46, y = px.Y / scale - 42, apps = new List<string>() };
+            Point middle = Tile.PictureMiddle(Theme.Look);
+            Folder folder = new Folder { id = Config.NewId(), name = name, x = px.X / scale - middle.X, y = px.Y / scale - middle.Y, apps = new List<string>() };
             config.folders.Add(folder);
             if (config.realIcons) Shortcuts.Write(folder, false);
             Save();
