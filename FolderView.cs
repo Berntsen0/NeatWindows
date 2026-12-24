@@ -838,14 +838,16 @@ namespace NeatWindows
                 mode = Drags.Press;
                 CaptureMouse();
             };
-            c.MouseRightButtonDown += (s, e) =>
+            Action pick = () =>
             {
                 if (!selected.Contains(c)) SelectOnly(c);
                 anchor = current = c;
             };
+            c.MouseRightButtonDown += (s, e) => pick();
             c.MouseRightButtonUp += (s, e) =>
             {
                 e.Handled = true;
+                pick();     // the press is not seen if it closed the menu of another file
                 if (!c.IsRenaming && mode == Drags.None) Later(() => ShowMenu(c));
             };
             c.Renamed += name =>
@@ -885,10 +887,10 @@ namespace NeatWindows
             if (chosen.Count == 0) return;
             bool desktop = chosen.All(x => DesktopFiles.OnDesktop(x.App));
             var menu = new ShellMenu();
-            menu.Extra.Add(new KeyValuePair<string, Action>(desktop ? "Move back to the desktop" : "Remove from folder", () => TakeOut(chosen, null)));
+            menu.Add("\uE7F4", desktop ? "Move back to the desktop" : "Remove from folder", () => TakeOut(chosen, null));
             if (chosen.Count == 1)
-                menu.Extra.Add(new KeyValuePair<string, Action>("Show in Explorer", () => CloseThen(() => Process.Start("explorer.exe", "/select,\"" + c.App + "\""))));
-            menu.Extra.Add(new KeyValuePair<string, Action>("Customize folder", Customize));
+                menu.Add("\uE838", "Show in Explorer", () => CloseThen(() => Process.Start("explorer.exe", "/select,\"" + c.App + "\"")));
+            menu.Add("\uE771", "Customize folder", Customize);
             menu.Instead["delete"] = DeleteFiles;
             menu.Instead["rename"] = () => Later(RenameChosen);
             if (chosen.Count > 1) menu.Without.Add("rename");

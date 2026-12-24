@@ -1,4 +1,5 @@
-// The real Windows right-click menu of files, with everything other programs add to it.
+// The Windows right-click menu of files, with everything other programs add to it, drawn like
+// our other menus. Windows draws it itself only if it holds an entry that can't be read.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -6,7 +7,13 @@ using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace NeatWindows
 {
@@ -54,6 +61,28 @@ namespace NeatWindows
             public int X, Y;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct ItemInfo     // MENUITEMINFOW
+        {
+            public int Size;
+            public uint Mask, Type, State, Id;
+            public IntPtr SubMenu, Checked, Unchecked, Data, Text;
+            public uint Length;
+            public IntPtr Bitmap;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct BitmapHeader     // BITMAPINFO, with room for the colour masks
+        {
+            public int Size, Width, Height;
+            public short Planes, BitCount;
+            public int Compression, SizeImage, XPerMeter, YPerMeter, ColorsUsed, ColorsImportant, Red, Green, Blue;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMenuItemInfo(IntPtr menu, uint item, bool byPosition, ref ItemInfo info);
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
+        [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr dc, IntPtr bitmap, uint first, uint lines, byte[] pixels, ref BitmapHeader header, uint usage);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
         static extern void SHParseDisplayName(string name, IntPtr context, out IntPtr pidl, uint wanted, IntPtr attributes);
         [DllImport("shell32.dll", PreserveSig = false)]
@@ -72,8 +101,21 @@ namespace NeatWindows
         // Dialogs such as Properties stay open after the folder closes, so they need another owner.
         static HwndSource owner;
 
+        // Symbols for our own entries and for the Windows commands that come without a picture.
+        static readonly Dictionary<string, string> Symbols = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "open", "\uE8E5" }, { "edit", "\uE70F" }, { "print", "\uE749" }, { "cut", "\uE8C6" }, { "copy", "\uE8C8" },
+            { "link", "\uE71B" }, { "delete", "\uE74D" }, { "rename", "\uE8AC" }, { "properties", "\uE946" }
+        };
+
         // Our own entries, shown above the Windows ones.
-        public readonly List<KeyValuePair<string, Action>> Extra = new List<KeyValuePair<string, Action>>();
+        readonly List<KeyValuePair<string, Action>> extra = new List<KeyValuePair<string, Action>>();
+        readonly List<string> extraSymbols = new List<string>();
+        public void Add(string symbol, string text, Action action)
+        {
+            extraSymbols.Add(symbol);
+            extra.Add(new KeyValuePair<string, Action>(text, action));
+        }
         // Windows commands ("delete", "rename") that we carry out ourselves.
         public readonly Dictionary<string, Action> Instead = new Dictionary<string, Action>(StringComparer.OrdinalIgnoreCase);
         // Windows commands to leave out.
@@ -81,6 +123,9 @@ namespace NeatWindows
         public string DeleteText;
 
         IContextMenu menu;
+        ContextMenu view;       // our drawing of it
+        uint picked;            // what was clicked in it
+        bool unreadable;        // it holds an entry that only Windows can draw
 
         // Shows the menu and carries out the choice. False if Windows has no menu for these files.
         public bool Show(HwndSource window, List<string> files, int x, int y, bool extended)
@@ -91,7 +136,6 @@ namespace NeatWindows
 
             var full = new List<IntPtr>();
             IntPtr popup = IntPtr.Zero;
-            HwndSourceHook hook = Forward;
             try
             {
                 object folder = null;
@@ -110,15 +154,13 @@ namespace NeatWindows
                 popup = CreatePopupMenu();
                 if (menu.QueryContextMenu(popup, 0, First, Last, 0x10u /* CANRENAME */ | (extended ? 0x100u : 0)) < 0) return false;
                 Tidy(popup);
-                for (int i = 0; i < Extra.Count; i++) InsertMenu(popup, (uint)i, ByPosition, new UIntPtr((uint)i + 1), Extra[i].Key);
-                InsertMenu(popup, (uint)Extra.Count, ByPosition | Separator, UIntPtr.Zero, null);
+                for (int i = 0; i < extra.Count; i++) InsertMenu(popup, (uint)i, ByPosition, new UIntPtr((uint)i + 1), extra[i].Key);
+                InsertMenu(popup, (uint)extra.Count, ByPosition | Separator, UIntPtr.Zero, null);
 
-                window.AddHook(hook);
-                uint chosen;
-                try { chosen = TrackPopupMenuEx(popup, 0x100 /* RETURNCMD */ | 2 /* RIGHTBUTTON */, x, y, window.Handle, IntPtr.Zero); }
-                finally { window.RemoveHook(hook); }
+                uint chosen = Track(window, popup);
+                if (unreadable) chosen = TrackByWindows(window, popup, x, y);
                 if (chosen == 0) return true;
-                if (chosen < First) { Extra[(int)chosen - 1].Value(); return true; }
+                if (chosen < First) { extra[(int)chosen - 1].Value(); return true; }
 
                 Action own;
                 string verb = Verb(chosen);
@@ -135,6 +177,153 @@ namespace NeatWindows
                 if (popup != IntPtr.Zero) DestroyMenu(popup);
                 foreach (IntPtr p in full) Marshal.FreeCoTaskMem(p);
             }
+        }
+
+        // Shows our drawing of the menu until it closes. Returns the chosen entry, 0 for none.
+        uint Track(HwndSource window, IntPtr popup)
+        {
+            picked = 0;
+            unreadable = false;
+            view = new ContextMenu { Placement = PlacementMode.MousePoint };
+            Fill(popup, 0);
+            Read(popup, view, true);
+            if (unreadable) return 0;
+
+            var frame = new DispatcherFrame();
+            // A click is reported just after the menu has closed, so what is queued runs first.
+            view.Closed += delegate { view.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false)); };
+            // The folder can close while its menu is open.
+            EventHandler gone = delegate { view.IsOpen = false; };
+            window.Disposed += gone;
+            try
+            {
+                view.IsOpen = true;
+                if (view.IsOpen) Dispatcher.PushFrame(frame);
+            }
+            finally { window.Disposed -= gone; }
+            return picked;
+        }
+
+        uint TrackByWindows(HwndSource window, IntPtr popup, int x, int y)
+        {
+            HwndSourceHook hook = Forward;
+            window.AddHook(hook);
+            try { return TrackPopupMenuEx(popup, 0x100 /* RETURNCMD */ | 2 /* RIGHTBUTTON */, x, y, window.Handle, IntPtr.Zero); }
+            finally { window.RemoveHook(hook); }
+        }
+
+        // Some menus, such as "Open with" and "Send to", are filled only when they are about to open.
+        void Fill(IntPtr popup, int position)
+        {
+            bool handled = false;
+            Forward(IntPtr.Zero, 0x117 /* INITMENUPOPUP */, popup, new IntPtr(position), ref handled);
+        }
+
+        // Adds the entries of a Windows menu to ours.
+        void Read(IntPtr from, ItemsControl to, bool top)
+        {
+            IntPtr text = Marshal.AllocCoTaskMem(1024);
+            try
+            {
+                bool line = false;
+                for (int i = 0; i < GetMenuItemCount(from); i++)
+                {
+                    Marshal.WriteInt16(text, 0);
+                    var info = new ItemInfo { Mask = 0x1C7 /* STATE, ID, SUBMENU, STRING, BITMAP, FTYPE */, Text = text, Length = 511 };
+                    info.Size = Marshal.SizeOf(info);
+                    if (!GetMenuItemInfo(from, (uint)i, true, ref info)) continue;
+                    if ((info.Type & Separator) != 0) { line = to.Items.Count > 0; continue; }
+                    string label = Marshal.PtrToStringUni(text);
+                    if (label.Length == 0) { unreadable |= (info.State & 3 /* DISABLED */) == 0; continue; }
+                    if (line) to.Items.Add(new Separator());
+                    line = false;
+                    to.Items.Add(Entry(info, label, i, top));
+                }
+            }
+            finally { Marshal.FreeCoTaskMem(text); }
+        }
+
+        MenuItem Entry(ItemInfo info, string label, int position, bool top)
+        {
+            int tab = label.IndexOf('\t');
+            var item = new MenuItem
+            {
+                Header = Header(tab < 0 ? label : label.Substring(0, tab)),
+                InputGestureText = tab < 0 ? "" : label.Substring(tab + 1),
+                IsEnabled = (info.State & 3 /* DISABLED */) == 0,
+                IsChecked = (info.State & 8 /* CHECKED */) != 0
+            };
+            if ((info.State & 0x1000 /* DEFAULT */) != 0) item.FontWeight = FontWeights.SemiBold;
+
+            uint id = info.Id;
+            string symbol = null;
+            // Only our own entries and the top level: some extensions crash when asked for a name.
+            if (top && id > 0 && id < First) symbol = extraSymbols[(int)id - 1];
+            else if (top && info.SubMenu == IntPtr.Zero && id >= First && id <= Last)
+            {
+                string verb = Verb(id);
+                if (verb != null) Symbols.TryGetValue(verb, out symbol);
+            }
+            item.Icon = (object)Picture(info.Bitmap) ?? (symbol == null ? null : Menus.Symbol(symbol));
+
+            if (info.SubMenu == IntPtr.Zero)
+            {
+                item.Click += delegate { picked = id; };
+                return item;
+            }
+            item.Items.Add(new MenuItem { IsEnabled = false });     // makes it a submenu before it is filled
+            bool filled = false;
+            item.SubmenuOpened += (s, e) =>
+            {
+                if (filled || e.OriginalSource != item) return;
+                filled = true;
+                Fill(info.SubMenu, position);
+                item.Items.Clear();
+                Read(info.SubMenu, item, false);
+                if (unreadable) view.IsOpen = false;     // Windows shows the whole menu instead
+                else if (item.Items.Count == 0) item.Items.Add(new MenuItem { Header = "Nothing here", IsEnabled = false });
+            };
+            return item;
+        }
+
+        // Windows marks the letter to press with "&", WPF with "_".
+        static string Header(string label)
+        {
+            var header = new StringBuilder();
+            for (int i = 0; i < label.Length; i++)
+            {
+                if (label[i] == '_') header.Append("__");
+                else if (label[i] != '&') header.Append(label[i]);
+                else if (i + 1 < label.Length && label[i + 1] == '&') { header.Append('&'); i++; }
+                else header.Append('_');
+            }
+            return header.ToString();
+        }
+
+        // The pictures have see-through parts, which WPF's own conversion can lose.
+        static Image Picture(IntPtr bitmap)
+        {
+            long symbol = bitmap.ToInt64();
+            if (symbol >= -1 && symbol <= 16) return null;     // none, or one that only Windows can draw
+            var header = new BitmapHeader { Size = 40 };
+            IntPtr dc = GetDC(IntPtr.Zero);
+            try
+            {
+                if (GetDIBits(dc, bitmap, 0, 0, null, ref header, 0) == 0) return null;
+                int width = header.Width, height = Math.Abs(header.Height);
+                if (width <= 0 || height <= 0 || width > 256 || height > 256) return null;
+                header.Height = -height;     // top line first
+                header.Planes = 1;
+                header.BitCount = 32;
+                header.Compression = 0;
+                var pixels = new byte[width * height * 4];
+                if (GetDIBits(dc, bitmap, 0, (uint)height, pixels, ref header, 0) == 0) return null;
+                bool alpha = false;
+                for (int i = 3; i < pixels.Length; i += 4) alpha |= pixels[i] != 0;
+                var source = BitmapSource.Create(width, height, 96, 96, alpha ? PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, pixels, width * 4);
+                return new Image { Source = source, MaxWidth = 16, MaxHeight = 16, StretchDirection = StretchDirection.DownOnly };
+            }
+            finally { ReleaseDC(IntPtr.Zero, dc); }
         }
 
         void Tidy(IntPtr popup)
