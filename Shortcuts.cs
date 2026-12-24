@@ -137,6 +137,28 @@ namespace NeatWindows
             else if (File.Exists(path)) File.Delete(path);
         }
 
+        // "New NeatWindows folder" in the right-click menu of the empty desktop, for this user only.
+        public static void WriteDesktopMenu()
+        {
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            // The program file has no icon of its own, so the menu gets one from a file.
+            string icon = Path.Combine(IconDir, "neatwindows.ico");
+            try
+            {
+                Directory.CreateDirectory(IconDir);
+                File.WriteAllBytes(icon, AppIcon.File());
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\DesktopBackground\Shell\NeatWindows"))
+            {
+                key.SetValue("MUIVerb", "New NeatWindows folder");
+                key.SetValue("Icon", "\"" + icon + "\"");
+                using (var command = key.CreateSubKey("command"))
+                    command.SetValue("", "\"" + exe + "\" \"" + ConfigPath + "\" --new");
+            }
+        }
+
         static bool Opens(string key, Folder f) { return key != null && (key == f.id || key == f.name); }
 
         // Finds the folder's shortcut. If it was renamed in Explorer, the folder takes the new name.

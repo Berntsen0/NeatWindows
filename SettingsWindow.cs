@@ -626,7 +626,8 @@ namespace NeatWindows
                 "Double-click a folder to open it.",
                 "Drop icons on a folder to put them away.",
                 "Drag an icon out of a folder to take it back.",
-                "Right-click a folder for more choices."
+                "Right-click a folder for more choices.",
+                "Right-click the empty desktop to make a new folder."
             };
             var lines = new StackPanel { Margin = new Thickness(0, 12, 0, 12) };
             foreach (string s in how) lines.Children.Add(new TextBlock { Text = s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) });

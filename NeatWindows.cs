@@ -354,7 +354,11 @@ namespace NeatWindows
             foreach (Folder f in config.folders) AddTile(f);
             Shortcuts.Clean(config);
             // Only for the normal config, so test copies leave the menu alone.
-            if (IsNormalConfig) Shortcuts.WriteSendTo(true);
+            if (IsNormalConfig)
+            {
+                Shortcuts.WriteSendTo(true);
+                Shortcuts.WriteDesktopMenu();
+            }
             ApplyTaskbar();
             // If the file was edited again since it was read, leave it: it is reloaded in a second.
             if (!File.Exists(configPath) || File.GetLastWriteTimeUtc(configPath) == configWritten) Save();
@@ -655,6 +659,7 @@ namespace NeatWindows
             if (message.Length == 1 && message[0] == "--settings") { OpenSettings(null); return; }
             if (message.Length == 1 && message[0] == "--panel") { OpenPanel(); return; }
             if (view == null && !dialogOpen) ReloadIfEdited();
+            if (message.Length == 1 && message[0] == "--new") { NewFolder(); return; }
             if (message.Length > 1 && message[0] == "--new") { NewFolderFrom(message.Skip(1).ToList()); return; }
             if (message.Length < 2 || message[0] != "--folder") return;
             Folder folder = config.folders.FirstOrDefault(f => f.id == message[1])
@@ -942,7 +947,10 @@ namespace NeatWindows
 
         public void NewFolder()
         {
-            Folder folder = Add(FreeName(), Forms.Cursor.Position);
+            // Where the mouse is, unless that is on the taskbar or on top of another folder.
+            var at = Forms.Cursor.Position;
+            Folder folder = Forms.Screen.FromPoint(at).WorkingArea.Contains(at) && !FolderNear(at, Theme.Look.tileSize)
+                ? Add(FreeName(), at) : AddFolder();
             Reveal();
             OpenView(folder, Forms.Cursor.Position);
         }
@@ -1004,7 +1012,7 @@ namespace NeatWindows
     {
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
-        // NeatWindows.exe [config.json] [--folder ID [files...]] [--new files...] [--settings] [--restore] [--exit]
+        // NeatWindows.exe [config.json] [--folder ID [files...]] [--new [files...]] [--settings] [--restore] [--exit]
         [STAThread]
         static void Main(string[] args)
         {
