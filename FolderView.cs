@@ -1,6 +1,7 @@
 // The opened folder, modelled on how folders work on a phone: it fills the screen over a blurred
-// picture of the desktop, holds nine apps per page, and has an edit mode (hold an app) in which
-// apps wiggle and can be reordered, removed, or dragged out.
+// picture of the desktop and holds nine apps per page. The apps work like icons on the desktop:
+// click selects, double-click opens, dragging sorts them or takes them out, Delete deletes. There is
+// also an edit mode (hold an app) in which they wiggle and have remove badges.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -52,12 +53,17 @@ namespace NeatWindows
         readonly List<Cell> cells = new List<Cell>();  // in display order
         int page;
         bool editing, renaming, closing;
+        bool busy;                                     // a Windows dialog of ours is open
+        readonly List<Cell> selected = new List<Cell>();
+        Cell anchor;                                   // where the arrow keys continue from
 
         // Mouse state
         Cell pressed;
         Point pressedAt, grab;
         bool swiping, dragging, outside, editBegan;
         Cell dragged;
+        List<Cell> group = new List<Cell>();           // other selected apps that move along
+        bool peeking;
         readonly DispatcherTimer holdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         readonly DispatcherTimer edgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
         int edge;
@@ -95,12 +101,13 @@ namespace NeatWindows
             root.Children.Add(body);
             root.Children.Add(overlay);
             Content = root;
+            Focusable = true;
             Fill();
 
             // Stay invisible until the first frame is drawn, to avoid a black flash.
             SourceInitialized += delegate { Cloak(true); };
             ContentRendered += delegate { Cloak(false); AnimateOpen(true, null); };
-            Deactivated += delegate { if (!closing) { closing = true; Close(); } };
+            Deactivated += delegate { if (!closing && !busy) { closing = true; Close(); } };
             Closing += delegate { closing = true; holdTimer.Stop(); edgeTimer.Stop(); };
 
             holdTimer.Tick += delegate { holdTimer.Stop(); if (pressed != null) { editBegan = true; BeginEdit(); } };
@@ -223,7 +230,7 @@ namespace NeatWindows
                 Child = inside
             };
 
-            hint.Text = "Release to take it out of the folder";
+            hint.Text = "Release to put it on the desktop";
             hint.Foreground = Brushes.White;
             hint.FontSize = 15;
             hint.Opacity = 0;
@@ -292,7 +299,14 @@ namespace NeatWindows
             c.MouseLeftButtonDown += (s, e) =>
             {
                 e.Handled = true;
-                if (renaming) { EndRename(true); return; }
+                if (renaming) EndRename(true);
+                if (c.IsRenaming) return;
+                Focus();   // ends the renaming of another file
+                bool add = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                if (e.ClickCount == 2 && !editing && !add) { Launch(new List<Cell> { c }); return; }
+                if (add) Mark(c, !selected.Contains(c));
+                else if (!selected.Contains(c)) SelectOnly(c);
+                anchor = c;
                 pressed = c;
                 editBegan = false;
                 pressedAt = e.GetPosition(this);
@@ -300,16 +314,101 @@ namespace NeatWindows
                 if (!editing) holdTimer.Start();
                 CaptureMouse();
             };
+            c.MouseRightButtonDown += (s, e) =>
+            {
+                if (!selected.Contains(c)) SelectOnly(c);
+                anchor = c;
+                c.ContextMenu = MenuFor(c);
+            };
             c.Badge.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
-            c.Badge.MouseLeftButtonUp += (s, e) => { e.Handled = true; TakeOut(c, null); };
+            c.Badge.MouseLeftButtonUp += (s, e) => { e.Handled = true; TakeOut(new List<Cell> { c }, null); };
+            c.Renamed += name =>
+            {
+                string now = owner.RenameFile(c.App, name);
+                if (now != null) c.SetApp(now);
+            };
+        }
 
+        ContextMenu MenuFor(Cell c)
+        {
+            List<Cell> chosen = Chosen();
+            bool one = chosen.Count == 1, desktop = chosen.All(x => DesktopFiles.OnDesktop(x.App));
             ContextMenu menu = new ContextMenu();
-            menu.Items.Add(Ui.Item("Open", () => Launch(c)));
-            menu.Items.Add(Ui.Item("Show file in Explorer", () => CloseThen(() => Process.Start("explorer.exe", "/select,\"" + c.App + "\""))));
+            menu.Items.Add(Ui.Item("Open", () => Launch(chosen)));
+            if (one) menu.Items.Add(Ui.Item("Show file in Explorer", () => CloseThen(() => Process.Start("explorer.exe", "/select,\"" + c.App + "\""))));
             menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.Item("Copy", CopyFiles));
+            if (one && desktop) menu.Items.Add(Ui.Item("Rename", () => Later(c.BeginRename)));
+            // Files elsewhere, such as Windows programs, can only be taken out of the folder.
+            if (desktop)
+            {
+                bool shared = chosen.Any(x => x.App.StartsWith(DesktopFiles.PublicDesktop + "\\", StringComparison.OrdinalIgnoreCase));
+                menu.Items.Add(Ui.Item(shared ? "Delete (for every account on this PC)" : "Delete", () => DeleteFiles()));
+            }
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.Item(desktop ? "Move back to the desktop" : "Remove from folder", () => TakeOut(chosen, null)));
             menu.Items.Add(Ui.Item("Edit folder", () => BeginEdit()));
-            menu.Items.Add(Ui.Item("Remove from folder", () => TakeOut(c, null)));
-            c.ContextMenu = menu;
+            if (one)
+            {
+                menu.Items.Add(new Separator());
+                menu.Items.Add(Ui.Item("Properties", () => CloseThen(() => SHObjectProperties(IntPtr.Zero, 2 /* SHOP_FILEPATH */, c.App, null))));
+            }
+            return menu;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern bool SHObjectProperties(IntPtr window, uint type, string name, string page);
+
+        // ---- Selection and file actions --------------------------------------------------
+
+        // The selected apps, in the order in which they are shown.
+        List<Cell> Chosen() { return cells.Where(c => selected.Contains(c)).ToList(); }
+
+        void Mark(Cell c, bool on)
+        {
+            selected.Remove(c);
+            if (on) selected.Add(c);
+            c.Highlight(on);
+        }
+
+        void SelectOnly(Cell c)
+        {
+            foreach (Cell x in selected.ToList()) Mark(x, false);
+            if (c != null) Mark(c, true);
+        }
+
+        void CopyFiles()
+        {
+            var files = new System.Collections.Specialized.StringCollection();
+            files.AddRange(Chosen().Select(c => c.App).Where(a => DesktopFiles.Exists(a)).ToArray());
+            if (files.Count == 0) return;
+            try { Clipboard.SetFileDropList(files); }
+            catch (COMException) { owner.Tell("The clipboard is in use by another program."); }
+        }
+
+        void DeleteFiles()
+        {
+            List<Cell> chosen = Chosen();
+            if (chosen.Count == 0) return;
+            if (!chosen.All(c => DesktopFiles.OnDesktop(c.App)))
+                owner.Tell("Only files from the desktop can be deleted here. Others can be removed from the folder.");
+            busy = true;   // Windows may ask something, which takes the focus away
+            List<string> gone;
+            try { gone = owner.Delete(folder, chosen.Select(c => c.App).ToList(), new WindowInteropHelper(this).Handle); }
+            finally { busy = false; }
+            Activate();
+            foreach (Cell c in chosen.Where(c => gone.Contains(c.App))) Forget(c);
+            Layout(true);
+            if (cells.Count == 0) CloseThen(() => owner.RemoveFolder(folder));
+        }
+
+        void Forget(Cell c)
+        {
+            Mark(c, false);
+            if (anchor == c) anchor = null;
+            cells.Remove(c);
+            strip.Children.Remove(c);
+            overlay.Children.Remove(c);
         }
 
         // ---- Layout and pages ----------------------------------------------------------
@@ -398,9 +497,9 @@ namespace NeatWindows
             AnimateOpen(false, () => { Close(); if (next != null) next(); });
         }
 
-        void Launch(Cell c)
+        void Launch(List<Cell> chosen)
         {
-            CloseThen(() => owner.Launch(c.App));
+            if (chosen.Count > 0) CloseThen(() => { foreach (Cell c in chosen) owner.Launch(c.App); });
         }
 
         // ---- Edit mode -------------------------------------------------------------------
@@ -422,16 +521,17 @@ namespace NeatWindows
             foreach (Cell c in cells) c.Wiggle(false, motion);
         }
 
-        void TakeOut(Cell c, System.Drawing.Point? dropPx)
+        void TakeOut(List<Cell> chosen, System.Drawing.Point? dropPx)
         {
-            cells.Remove(c);
-            strip.Children.Remove(c);
-            overlay.Children.Remove(c);
+            List<string> apps = chosen.Select(c => c.App).ToList();
+            foreach (Cell c in chosen) Forget(c);
             Layout(true);
             bool last = cells.Count == 0;
             // As on a phone, a folder goes away when its last app leaves.
-            if (last) CloseThen(() => { owner.RemoveApp(folder, c.App, dropPx); owner.RemoveFolder(folder); });
-            else Later(() => owner.RemoveApp(folder, c.App, dropPx));
+            Action take = () => { owner.RemoveApps(folder, apps, dropPx); if (last) owner.RemoveFolder(folder); };
+            // Show the desktop again after something was dropped on it.
+            if (last || dropPx != null) CloseThen(take);
+            else Later(take);
         }
 
         // Redrawing the folder's icon takes a moment; let the animation start first.
@@ -466,6 +566,7 @@ namespace NeatWindows
         {
             if (renaming) { EndRename(true); return; }
             pressedAt = e.GetPosition(this);
+            Focus();   // ends the renaming of a file
             Point p = e.GetPosition(panel);
             outside = !new Rect(panel.RenderSize).Contains(p);
             swiping = !outside;
@@ -479,10 +580,9 @@ namespace NeatWindows
             if (dragging) { PlaceDragged(p); return; }
             if (pressed != null && (p - pressedAt).Length > 6)
             {
-                if (editing) { BeginDrag(p); return; }
                 holdTimer.Stop();
-                pressed = null;
-                swiping = true;
+                BeginDrag(p);
+                return;
             }
             if (swiping)
             {
@@ -505,9 +605,14 @@ namespace NeatWindows
             if (wasSwiping)
             {
                 double dx = p.X - pressedAt.X;
+                if (Math.Abs(dx) < 6) SelectOnly(null);
                 GoTo(page + (dx < -50 ? 1 : dx > 50 ? -1 : 0));
             }
-            else if (clicked != null) { if (!editing && !editBegan) Launch(clicked); }
+            else if (clicked != null)
+            {
+                // A plain click on one of several selected apps leaves only that one selected.
+                if (!editBegan && (Keyboard.Modifiers & ModifierKeys.Control) == 0) SelectOnly(clicked);
+            }
             else if (wasOutside)
             {
                 if (editing) EndEdit();
@@ -523,6 +628,8 @@ namespace NeatWindows
             swiping = outside = false;
             if (!dragging) return;
             EndDrag();
+            // Put everything back in the saved order.
+            cells.Sort((a, b) => folder.apps.IndexOf(a.App).CompareTo(folder.apps.IndexOf(b.App)));
             Layout(true);
         }
 
@@ -540,12 +647,44 @@ namespace NeatWindows
                 e.Handled = true;
                 return;
             }
+            if (cells.Any(c => c.IsRenaming)) return;   // the text box handles its own keys
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             if (e.Key == Key.Escape) { if (dragging) ReleaseMouseCapture(); else if (editing) EndEdit(); else Dismiss(); }
-            else if (e.Key == Key.Right || e.Key == Key.PageDown) GoTo(page + 1);
-            else if (e.Key == Key.Left || e.Key == Key.PageUp) GoTo(page - 1);
-            else if (e.Key == Key.F2) BeginRename();
+            else if (dragging) return;
+            else if (e.Key == Key.Enter) Launch(Chosen());
+            else if (e.Key == Key.Delete) DeleteFiles();
+            else if (e.Key == Key.F2) RenameChosen();
+            else if (e.Key == Key.A && ctrl) foreach (Cell c in cells) Mark(c, true);
+            else if (e.Key == Key.C && ctrl) CopyFiles();
+            else if (e.Key == Key.Right) Step(1);
+            else if (e.Key == Key.Left) Step(-1);
+            else if (e.Key == Key.Down) Step(Columns);
+            else if (e.Key == Key.Up) Step(-Columns);
+            else if (e.Key == Key.PageDown) GoTo(page + 1);
+            else if (e.Key == Key.PageUp) GoTo(page - 1);
             else return;
             e.Handled = true;
+        }
+
+        // Moves the selection with the arrow keys, and turns the page when needed.
+        void Step(int by)
+        {
+            if (cells.Count == 0) return;
+            int at = anchor == null ? -1 : cells.IndexOf(anchor);
+            int next = at < 0 ? page * PerPage : at + by;
+            if (next < 0 || next >= cells.Count) return;
+            anchor = cells[next];
+            SelectOnly(anchor);
+            if (next / PerPage != page) GoTo(next / PerPage);
+        }
+
+        // F2: the selected file, or the folder if nothing is selected.
+        void RenameChosen()
+        {
+            List<Cell> chosen = Chosen();
+            if (chosen.Count == 0) BeginRename();
+            else if (chosen.Count == 1 && DesktopFiles.OnDesktop(chosen[0].App)) chosen[0].BeginRename();
+            else if (chosen.Count == 1) owner.Tell("Only files from the desktop can be renamed here.");
         }
 
         // ---- Dragging an app -----------------------------------------------------------------
@@ -555,6 +694,14 @@ namespace NeatWindows
         {
             dragged = pressed;
             dragging = true;
+            if (!selected.Contains(dragged)) SelectOnly(dragged);
+            group = Chosen().Where(c => c != dragged).ToList();
+            foreach (Cell c in group)
+            {
+                cells.Remove(c);
+                c.Visibility = Visibility.Hidden;
+            }
+            dragged.ShowCount(group.Count + 1);
             strip.Children.Remove(dragged);
             overlay.Children.Add(dragged);
             dragged.Lift(true, motion);
@@ -572,7 +719,7 @@ namespace NeatWindows
         {
             Move(dragged, p.X - grab.X, p.Y - grab.Y, false);
             bool inside = InPanel(p);
-            hint.Opacity = inside ? 0 : 1;
+            Peek(!inside);
             edge = 0;
             if (!inside) return;
 
@@ -588,13 +735,29 @@ namespace NeatWindows
             Layout(true);
         }
 
+        // Shows the desktop picture sharply while an app is held outside the panel, to aim at a place.
+        void Peek(bool on)
+        {
+            if (peeking == on) return;
+            peeking = on;
+            hint.Opacity = on ? 1 : 0;
+            blurred.BeginAnimation(OpacityProperty, Ease(on ? 0 : 1, 180));
+            dim.BeginAnimation(OpacityProperty, Ease(on ? 0 : 0.25, 180));
+            body.BeginAnimation(OpacityProperty, Ease(on ? 0.35 : 1, 180));
+        }
+
         void EndDrag()
         {
             dragging = false;
             edgeTimer.Stop();
-            hint.Opacity = 0;
+            Peek(false);
             Cell c = dragged;
             dragged = null;
+            c.ShowCount(1);
+            // Apps that moved along go right after the one that was held.
+            foreach (Cell g in group) g.Visibility = Visibility.Visible;
+            cells.InsertRange(cells.IndexOf(c) + 1, group);
+            group = new List<Cell>();
             // Hand the app back to the page at the place where it is on screen now.
             Point at = overlay.TranslatePoint(new Point(Canvas.GetLeft(c), Canvas.GetTop(c)), strip);
             overlay.Children.Remove(c);
@@ -607,11 +770,12 @@ namespace NeatWindows
         {
             Cell c = dragged;
             bool inside = InPanel(p);
+            List<Cell> moved = new[] { c }.Concat(group).ToList();
             EndDrag();
             if (!inside)
             {
                 Point px = PointToScreen(p);
-                TakeOut(c, new System.Drawing.Point((int)px.X, (int)px.Y));
+                TakeOut(moved, new System.Drawing.Point((int)px.X, (int)px.Y));
                 return;
             }
             Layout(true);
@@ -625,8 +789,13 @@ namespace NeatWindows
         {
             public const double IconSize = 48;
             static readonly Random random = new Random();
-            public readonly string App;
+            public string App { get; private set; }
+            public event Action<string> Renamed;
+            public bool IsRenaming { get { return box != null; } }
             public readonly Border Badge;
+            readonly Border plate, count;
+            readonly TextBlock label;
+            TextBox box;
             readonly RotateTransform tilt = new RotateTransform();
             readonly ScaleTransform size = new ScaleTransform(1, 1);
 
@@ -636,10 +805,9 @@ namespace NeatWindows
                 Width = CellW;
                 Height = CellH;
                 Background = Brushes.Transparent;
-                Cursor = Cursors.Hand;
                 ToolTip = app;
 
-                Border plate = new Border
+                Children.Add(plate = new Border
                 {
                     Width = 72,
                     Height = 72,
@@ -647,20 +815,21 @@ namespace NeatWindows
                     Background = new SolidColorBrush(Color.FromArgb(56, 255, 255, 255)),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Top,
+                    BorderThickness = new Thickness(1.5),
                     Margin = new Thickness(0, 10, 0, 0),
                     Child = new Image { Source = Icons.Get(app, pixels), Width = IconSize, Height = IconSize }
-                };
-                Children.Add(plate);
-                Children.Add(new TextBlock
+                });
+                Children.Add(label = new TextBlock
                 {
+                    Padding = new Thickness(5, 1, 5, 2),
                     Text = Icons.NameOf(app),
                     Foreground = Brushes.White,
                     FontSize = 13,
-                    MaxWidth = CellW - 10,
+                    MaxWidth = CellW - 4,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 88, 0, 0)
+                    Margin = new Thickness(0, 87, 0, 0)
                 });
                 Badge = new Border
                 {
@@ -676,12 +845,85 @@ namespace NeatWindows
                     Child = new Rectangle { Width = 11, Height = 2.5, Fill = Brushes.Black }
                 };
                 Children.Add(Badge);
+                Children.Add(count = new Border
+                {
+                    MinWidth = 24,
+                    Height = 24,
+                    CornerRadius = new CornerRadius(12),
+                    Background = new SolidColorBrush(Color.FromRgb(40, 110, 200)),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 1, (CellW - 72) / 2 - 9, 0),
+                    Visibility = Visibility.Collapsed,
+                    Child = new TextBlock { Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                });
 
                 TransformGroup t = new TransformGroup();
                 t.Children.Add(size);
                 t.Children.Add(tilt);
                 RenderTransform = t;
                 RenderTransformOrigin = new Point(0.5, 0.42);
+            }
+
+            public void SetApp(string app)
+            {
+                App = app;
+                ToolTip = app;
+                label.Text = Icons.NameOf(app);
+            }
+
+            public void Highlight(bool on)
+            {
+                plate.Background = on ? Ui.Selected : new SolidColorBrush(Color.FromArgb(56, 255, 255, 255));
+                plate.BorderBrush = on ? Ui.SelectedEdge : Brushes.Transparent;
+                label.Background = on ? Ui.Selected : null;
+            }
+
+            // How many apps are being dragged, if more than one.
+            public void ShowCount(int n)
+            {
+                ((TextBlock)count.Child).Text = n.ToString();
+                count.Visibility = n > 1 ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            // Edits the file name in place of the label. Enter keeps it, Esc does not.
+            public void BeginRename()
+            {
+                if (box != null) return;
+                string old = System.IO.Directory.Exists(App) ? System.IO.Path.GetFileName(App) : System.IO.Path.GetFileNameWithoutExtension(App);
+                box = new TextBox
+                {
+                    Text = old,
+                    FontSize = 13,
+                    Width = CellW - 4,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 86, 0, 0)
+                };
+                Action<bool> end = keep =>
+                {
+                    if (box == null) return;
+                    string name = box.Text.Trim();
+                    TextBox b = box;
+                    box = null;
+                    Children.Remove(b);
+                    label.Visibility = Visibility.Visible;
+                    if (keep && name.Length > 0 && name != old && Renamed != null) Renamed(name);
+                };
+                box.PreviewKeyDown += (s, e) =>
+                {
+                    if (e.Key != Key.Enter && e.Key != Key.Escape) return;
+                    e.Handled = true;
+                    Window w = Window.GetWindow(this);
+                    end(e.Key == Key.Enter);   // before the focus moves, because losing it means "keep"
+                    w.Focus();
+                };
+                box.LostKeyboardFocus += delegate { end(true); };
+                label.Visibility = Visibility.Hidden;
+                Children.Add(box);
+                box.Focus();
+                box.SelectAll();
             }
 
             public void Wiggle(bool on, bool motion)

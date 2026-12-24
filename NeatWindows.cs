@@ -30,7 +30,7 @@ namespace NeatWindows
         public double x { get; set; }
         public double y { get; set; }
         public List<string> apps { get; set; }
-        public string shortcut { get; set; }     // its desktop shortcut in realIcons mode
+        public string shortcut { get; set; }     // its desktop shortcut, if realIcons is on
     }
 
     public class Config
@@ -39,7 +39,7 @@ namespace NeatWindows
         public int holdMs { get; set; }
         public double visibleSeconds { get; set; }
         public List<Folder> folders { get; set; }
-        public bool realIcons { get; set; }          // folders are real desktop shortcuts
+        public bool realIcons { get; set; }          // leave folder shortcuts on the desktop after exit
         public List<string> hidden { get; set; }     // desktop files hidden by NeatWindows
         public Dictionary<string, string> ids { get; set; }   // file IDs, to find moved files again
 
@@ -105,7 +105,7 @@ namespace NeatWindows
             return new Config
             {
                 hotkey = DefaultHotkey(),
-                holdMs = 300,
+                holdMs = 0,
                 visibleSeconds = 5,
                 hidden = new List<string>(),
                 folders = new List<Folder>
@@ -160,6 +160,9 @@ namespace NeatWindows
     static class Ui
     {
         public static readonly Brush Panel = new SolidColorBrush(Color.FromArgb(230, 32, 34, 40));
+        public static readonly Brush Hit = new SolidColorBrush(Color.FromArgb(1, 255, 255, 255));
+        public static readonly Brush Selected = new SolidColorBrush(Color.FromArgb(90, 120, 180, 240));
+        public static readonly Brush SelectedEdge = new SolidColorBrush(Color.FromArgb(170, 160, 205, 250));
         public static readonly Brush Edge = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
 
         public static void Setup(Window w)
@@ -191,13 +194,15 @@ namespace NeatWindows
         }
     }
 
-    // The closed folder: a small tile with a preview of its first four apps.
+    // The closed folder on the desktop. Drawn by NeatWindows, because Explorer takes about 2 seconds
+    // to show an icon. Works like a desktop icon: click selects, double-click opens, dragging moves it.
     class Tile : Window
     {
         public readonly Folder Folder;
         readonly Controller owner;
         readonly UniformGrid preview = new UniformGrid { Rows = 3, Columns = 3, Margin = new Thickness(8) };
-        readonly TextBlock label;
+        readonly TextBlock label = new TextBlock { Foreground = Brushes.White, MaxWidth = 78, TextTrimming = TextTrimming.CharacterEllipsis };
+        readonly Border frame;
         Point pressedAt;
         bool pressed;
 
@@ -208,12 +213,12 @@ namespace NeatWindows
             Ui.Setup(this);
             ShowActivated = false;
             AllowDrop = true;
-            Width = 90;
-            Height = 100;
+            Width = 92;
+            Height = 106;
             Left = folder.x;
             Top = folder.y;
 
-            StackPanel stack = new StackPanel { Background = Brushes.Transparent };
+            StackPanel stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             stack.Children.Add(new Border
             {
                 Width = 72,
@@ -231,17 +236,36 @@ namespace NeatWindows
                 Margin = new Thickness(0, 4, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Padding = new Thickness(6, 1, 6, 2),
-                Child = label = new TextBlock { Text = folder.name, Foreground = Brushes.White, MaxWidth = 74, TextTrimming = TextTrimming.CharacterEllipsis }
+                Child = label
             });
-            Content = stack;
+            // Almost invisible, so that the whole square can be clicked.
+            Content = frame = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Child = stack };
+            Select(false);
             RefreshPreview();
 
             ContextMenu menu = new ContextMenu();
+            menu.Items.Add(Ui.Item("Open", Open));
             menu.Items.Add(Ui.Item("Add app...", () => owner.PickApp(folder)));
-            menu.Items.Add(Ui.Item("Remove folder", () => owner.RemoveFolder(folder)));
+            menu.Items.Add(Ui.Item("Remove folder (its icons return to the desktop)", () => owner.RemoveFolder(folder)));
             menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.Item("New folder", () => owner.NewFolder()));
             menu.Items.Add(Ui.Item("Exit NeatWindows", () => Application.Current.Shutdown()));
             ContextMenu = menu;
+        }
+
+        public void Select(bool on)
+        {
+            frame.Background = on ? Ui.Selected : Ui.Hit;
+            frame.BorderBrush = on ? Ui.SelectedEdge : Brushes.Transparent;
+        }
+
+        // Draws the window once while it cannot be seen, so that the first reveal is instant too.
+        public void WarmUp()
+        {
+            Opacity = 0;
+            Show();
+            KeepOnScreen();
+            Dispatcher.BeginInvoke(new Action(() => { if (!owner.Visible) Hide(); Opacity = 1; }), DispatcherPriority.ContextIdle);
         }
 
         // Pulls the tile back if its monitor is gone.
@@ -260,12 +284,29 @@ namespace NeatWindows
                 preview.Children.Add(new Image { Source = Icons.Get(app, 32), Margin = new Thickness(2) });
         }
 
-        // Click opens the folder; click-and-drag moves the tile.
+        void Open()
+        {
+            Point middle = PointToScreen(new Point(Width / 2, 42));
+            owner.OpenView(Folder, new System.Drawing.Point((int)middle.X, (int)middle.Y));
+        }
+
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
+            owner.SelectTile(this);
+            if (e.ClickCount == 2)
+            {
+                pressed = false;
+                Open();
+                return;
+            }
             pressed = true;
             pressedAt = e.GetPosition(this);
             CaptureMouse();
+        }
+
+        protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
+        {
+            owner.SelectTile(this);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -276,6 +317,7 @@ namespace NeatWindows
             pressed = false;
             ReleaseMouseCapture();
             DragMove();
+            KeepOnScreen();
             Folder.x = Left;
             Folder.y = Top;
             owner.Save();
@@ -283,11 +325,8 @@ namespace NeatWindows
 
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
-            if (!pressed) return;
             pressed = false;
             ReleaseMouseCapture();
-            Point middle = PointToScreen(new Point(Width / 2, 40));
-            owner.OpenView(Folder, new System.Drawing.Point((int)middle.X, (int)middle.Y));
         }
 
         protected override void OnLostMouseCapture(MouseEventArgs e)
@@ -295,9 +334,23 @@ namespace NeatWindows
             pressed = false;
         }
 
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter) Open();
+        }
+
+        protected override void OnDeactivated(EventArgs e)
+        {
+            base.OnDeactivated(e);
+            Select(false);
+        }
+
+        protected override void OnDragEnter(DragEventArgs e) { Select(true); }
+        protected override void OnDragLeave(DragEventArgs e) { Select(false); }
+
         protected override void OnDragOver(DragEventArgs e)
         {
-            // Never "Move": Explorer would delete the dragged shortcut.
+            // Never "Move": Explorer would delete the dragged file.
             e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop)
                 ? e.AllowedEffects & (DragDropEffects.Link | DragDropEffects.Copy)
                 : DragDropEffects.None;
@@ -307,11 +360,41 @@ namespace NeatWindows
 
         protected override void OnDrop(DragEventArgs e)
         {
+            Select(false);
             string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files == null) return;
             e.Effects = e.AllowedEffects & (DragDropEffects.Link | DragDropEffects.Copy);
             e.Handled = true;
-            owner.AddApps(Folder, files);
+            // Explorer waits for this call, so let it finish first.
+            Dispatcher.BeginInvoke(new Action(() => owner.AddApps(Folder, files)));
+        }
+    }
+
+    // A picture of a file that was just dropped on the desktop, shown until Explorer shows the real icon.
+    class Ghost : Window
+    {
+        public Ghost(string path, System.Drawing.Point px)
+        {
+            Ui.Setup(this);
+            ShowActivated = false;
+            IsHitTestVisible = false;
+            Width = 76;
+            Height = 86;
+            double scale;
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
+            Left = px.X / scale - Width / 2;
+            Top = px.Y / scale - 24;
+            StackPanel stack = new StackPanel();
+            stack.Children.Add(new Image { Source = Icons.Get(path, 48), Width = 48, Height = 48 });
+            stack.Children.Add(new TextBlock
+            {
+                Text = Icons.NameOf(path),
+                Foreground = Brushes.White,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+            Content = stack;
         }
     }
 
@@ -322,11 +405,12 @@ namespace NeatWindows
         int[] keys;
         DateTime configWritten;
         readonly List<Tile> tiles = new List<Tile>();
-        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(10) };
         readonly Stopwatch clock = Stopwatch.StartNew();
         Forms.NotifyIcon tray;
         FolderView view;
         bool visible, dialogOpen;
+        bool byHotkey;         // revealed by the press that is still going on
         bool blocked;          // another key was pressed together with the hotkey
         long heldSince = -1, hideAt, nextConfigCheck;
 
@@ -368,10 +452,10 @@ namespace NeatWindows
 
             DesktopFiles.Reconcile(config);
             if (config.realIcons) foreach (Folder f in config.folders) Shortcuts.Write(f, false);
-            else foreach (Folder f in config.folders) tiles.Add(new Tile(f, this));
+            foreach (Folder f in config.folders) AddTile(f);
             Shortcuts.Clean(config);
             // Only for the normal config, so test copies leave the menu alone.
-            if (Path.GetDirectoryName(configPath) + "\\" == AppDomain.CurrentDomain.BaseDirectory) Shortcuts.WriteSendTo(config.realIcons);
+            if (Path.GetDirectoryName(configPath) + "\\" == AppDomain.CurrentDomain.BaseDirectory) Shortcuts.WriteSendTo(true);
             // If the file was edited again since it was read, leave it: it is reloaded in a second.
             if (!File.Exists(configPath) || File.GetLastWriteTimeUtc(configPath) == configWritten) Save();
         }
@@ -411,9 +495,11 @@ namespace NeatWindows
 
         public void Dispose()
         {
-            // Leave the folder shortcuts visible, so they can still start NeatWindows.
+            // While NeatWindows runs its shortcuts are hidden. Show them now, as a way back in.
             if (config.realIcons)
-                foreach (Folder f in config.folders) Shortcuts.SetVisible(f, true);
+                foreach (Folder f in config.folders)
+                    try { Shortcuts.SetVisible(f, true); }
+                    catch (Exception) { }
             tray.Dispose();
         }
 
@@ -421,12 +507,20 @@ namespace NeatWindows
         {
             long now = clock.ElapsedMilliseconds;
             bool held = keys.All(k => (Native.GetAsyncKeyState(k) & 0x8000) != 0);
-            if (!held) { heldSince = -1; blocked = false; }
+            if (!held) { heldSince = -1; blocked = byHotkey = false; }
             else
             {
                 if (heldSince < 0) heldSince = now;
-                if (OtherKeyDown()) blocked = true;   // part of another shortcut, such as Ctrl+Shift+T
-                if (!blocked && now - heldSince >= config.holdMs) Reveal();
+                if (!blocked && OtherKeyDown())
+                {
+                    blocked = true;   // part of another shortcut, such as Ctrl+Shift+T
+                    if (byHotkey && view == null) HideAll();
+                }
+                if (!blocked && now - heldSince >= config.holdMs)
+                {
+                    if (!visible) byHotkey = true;
+                    Reveal();
+                }
             }
 
             if (now >= nextConfigCheck && view == null && !dialogOpen)
@@ -438,7 +532,7 @@ namespace NeatWindows
             if (!visible) return;
             // The countdown does not run while the folders are being used.
             bool inUse = view != null || dialogOpen
-                || (config.realIcons && ((Native.GetAsyncKeyState(1) | Native.GetAsyncKeyState(2)) & 0x8000) != 0)   // dragging
+                || ((Native.GetAsyncKeyState(1) | Native.GetAsyncKeyState(2)) & 0x8000) != 0   // dragging
                 || tiles.Any(t => t.IsMouseOver || (t.ContextMenu != null && t.ContextMenu.IsOpen));
             if (inUse) KeepAlive();
             else if (now >= hideAt) HideAll();
@@ -465,33 +559,44 @@ namespace NeatWindows
             hideAt = clock.ElapsedMilliseconds + (long)(config.visibleSeconds * 1000);
         }
 
+        public bool Visible { get { return visible; } }
+
         void Reveal()
         {
             KeepAlive();
             if (visible) return;
             visible = true;
-            if (DesktopFiles.Reconcile(config)) Save();
-            foreach (Tile t in tiles) { t.Show(); t.KeepOnScreen(); }
-            SetShortcutsVisible(true);
+            foreach (Tile t in tiles) { t.Opacity = 1; t.Show(); }
+            Later(FollowFiles);   // reads the disk, so not before the folders are on screen
         }
 
         void HideAll()
         {
             visible = false;
-            if (DesktopFiles.Reconcile(config)) Save();
-            foreach (Tile t in tiles) t.Hide();
-            SetShortcutsVisible(false);
+            foreach (Tile t in tiles) { t.Select(false); t.Hide(); }
+            Later(FollowFiles);
         }
 
-        void SetShortcutsVisible(bool show)
+        static void Later(Action a) { Application.Current.Dispatcher.BeginInvoke(a, DispatcherPriority.Background); }
+
+        void FollowFiles()
         {
-            if (!config.realIcons) return;
-            foreach (Folder f in config.folders)
-            {
-                string name = f.name, path = f.shortcut;
-                Shortcuts.SetVisible(f, show);
-                if (f.name != name || f.shortcut != path) Save();   // renamed in Explorer, or made again
-            }
+            if (!DesktopFiles.Reconcile(config)) return;
+            Save();
+            foreach (Tile t in tiles) t.RefreshPreview();
+        }
+
+        void AddTile(Folder f)
+        {
+            Tile t = new Tile(f, this);
+            tiles.Add(t);
+            if (visible) t.Show();
+            else t.WarmUp();
+        }
+
+        public void SelectTile(Tile chosen)
+        {
+            foreach (Tile t in tiles) t.Select(t == chosen);
         }
 
         // A message from a second copy, started by a folder shortcut or with --restore.
@@ -531,16 +636,9 @@ namespace NeatWindows
 
         public void Rename(Folder folder, string name)
         {
-            // Explorer sometimes gives a renamed icon another place, so watch it for a moment.
-            string old = folder.shortcut;
-            var at = new DesktopView.POINT();
-            bool found = false;
-            try { found = old != null && DesktopView.FindOnScreen(old, out at); }
-            catch (Exception) { }
             folder.name = name;
             Changed(folder);
             Save();
-            if (found && folder.shortcut != old) PlaceWhenShown(folder.shortcut, new System.Drawing.Point(at.x + 24, at.y + 24), old);
         }
 
         public void Reorder(Folder folder, List<string> apps)
@@ -554,7 +652,7 @@ namespace NeatWindows
         {
             foreach (Tile t in tiles.Where(t => t.Folder == folder)) t.RefreshPreview();
             if (!config.realIcons || !config.folders.Contains(folder)) return;
-            Shortcuts.Write(folder, visible);
+            Shortcuts.Write(folder, false);
             Shortcuts.Clean(config);
             Save();
         }
@@ -615,40 +713,88 @@ namespace NeatWindows
             Changed(folder);
         }
 
-        // dropPx: where on the screen it was dropped, if it was dragged out.
-        public void RemoveApp(Folder folder, string app, System.Drawing.Point? dropPx)
+        // Takes apps out of a folder. With dropPx they were dragged to that place on the screen.
+        public void RemoveApps(Folder folder, List<string> apps, System.Drawing.Point? dropPx)
         {
-            folder.apps.Remove(app);
-            Unfile(app);
+            int n = 0;
+            foreach (string app in apps)
+            {
+                folder.apps.RemoveAll(a => string.Equals(a, app, StringComparison.OrdinalIgnoreCase));
+                Unfile(app);
+                if (dropPx == null) continue;
+                string icon = app;
+                if (!DesktopFiles.OnDesktop(app))
+                {
+                    // It never was on the desktop: leave the file alone and put a shortcut there.
+                    try { icon = Shortcuts.PutOnDesktop(app); }
+                    catch (Exception ex) { Tell("No shortcut made for " + Icons.NameOf(app) + ": " + ex.Message); continue; }
+                }
+                PlaceWhenShown(icon, new System.Drawing.Point(dropPx.Value.X, dropPx.Value.Y + 100 * n++));
+            }
             Save();
             Changed(folder);
-            if (dropPx != null && DesktopFiles.OnDesktop(app)) PlaceWhenShown(app, dropPx.Value, null);
         }
 
-        // Explorer needs a moment before a new or unhidden icon can be moved. If after is given, waits
-        // until that icon is gone, because its place is not free before that.
-        void PlaceWhenShown(string path, System.Drawing.Point px, string after)
+        // Puts files in the Recycle Bin. Only files on a desktop are deleted, as on the desktop itself;
+        // entries that point elsewhere (such as programs in C:\Windows) are never touched.
+        // Returns the ones that are gone.
+        public List<string> Delete(Folder folder, List<string> apps, IntPtr window)
         {
+            var gone = new List<string>();
+            foreach (string app in apps.Where(a => DesktopFiles.OnDesktop(a)))
+            {
+                if (DesktopFiles.Exists(app) && !config.ids.ContainsKey(app)) config.ids[app] = FileIds.Of(app);
+                if (!DesktopFiles.Recycle(app, window)) continue;
+                gone.Add(app);
+                foreach (Folder f in config.folders) f.apps.RemoveAll(a => string.Equals(a, app, StringComparison.OrdinalIgnoreCase));
+                DesktopFiles.Unhide(config, app);   // in the bin, so that it is visible if it is restored
+                config.hidden.RemoveAll(h => string.Equals(h, app, StringComparison.OrdinalIgnoreCase));
+            }
+            Save();
+            Changed(folder);
+            return gone;
+        }
+
+        // Renames a file on the desktop. Returns its new path, or null if that failed.
+        public string RenameFile(string app, string name)
+        {
+            string target = Path.Combine(Path.GetDirectoryName(app), name + (Directory.Exists(app) ? "" : Path.GetExtension(app)));
+            try { DesktopFiles.Move(config, app, target); }
+            catch (Exception ex) { Tell("Not renamed: " + ex.Message); return null; }
+            Save();
+            foreach (Folder f in config.folders.Where(f => f.apps.Contains(target)).ToList()) Changed(f);
+            return target;
+        }
+
+        // Explorer needs up to a few seconds to show a new or unhidden icon. Until then a picture of
+        // it is shown, and the icon is moved to its place as soon as it can be.
+        void PlaceWhenShown(string path, System.Drawing.Point px)
+        {
+            Ghost ghost = new Ghost(path, px);
+            ghost.Show();
             int tries = 0, moves = 0, steady = 0;
             var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             wait.Tick += delegate
             {
-                // Explorer may place it once more after a second or two, so watch until it stays.
                 try
                 {
                     DesktopView.POINT p;
-                    if ((after == null || !DesktopView.FindOnScreen(after, out p)) && DesktopView.FindOnScreen(path, out p))
+                    if (DesktopView.FindOnScreen(path, out p))
                     {
+                        // Explorer may move it once more after a second or two, so watch until it stays.
                         if (Math.Abs(p.x + 24 - px.X) < 60 && Math.Abs(p.y + 24 - px.Y) < 60) steady++;
                         else
                         {
                             steady = 0;
                             if (moves++ < 5) DesktopView.MoveToScreen(path, px.X - 24, px.Y - 24);
                         }
+                        ghost.Hide();
                     }
                 }
                 catch (Exception) { }   // Explorer is restarting or busy
-                if (steady > 18 || ++tries > 50) wait.Stop();
+                if (steady <= 18 && ++tries <= 50) return;
+                wait.Stop();
+                ghost.Close();
             };
             wait.Start();
         }
@@ -665,10 +811,9 @@ namespace NeatWindows
                 if (DesktopView.FindOnScreen(files[0], out p)) at = new System.Drawing.Point(p.x + 24, p.y + 24);
             }
             catch (Exception) { }
-            Folder folder = Add(Naming.Suggest(files));
+            Folder folder = Add(Naming.Suggest(files), at ?? Forms.Cursor.Position);
             AddApps(folder, files);
             Reveal();
-            if (at != null && folder.shortcut != null) PlaceWhenShown(folder.shortcut, at.Value, files[0]);
             OpenView(folder, at ?? Forms.Cursor.Position);
         }
 
@@ -679,27 +824,25 @@ namespace NeatWindows
                 DesktopFiles.Unhide(config, app);
         }
 
-        void NewFolder()
+        public void NewFolder()
         {
             int n = 1;
             while (config.folders.Any(f => f.name == "Folder " + n)) n++;
-            Folder folder = Add("Folder " + n);
+            Folder folder = Add("Folder " + n, Forms.Cursor.Position);
             Reveal();
             OpenView(folder, Forms.Cursor.Position);
         }
 
-        Folder Add(string name)
+        // px: where the middle of its icon goes, in screen pixels.
+        Folder Add(string name, System.Drawing.Point px)
         {
-            Folder folder = new Folder { id = Config.NewId(), name = name, x = 80 + 120 * (config.folders.Count % 8), y = 200, apps = new List<string>() };
+            double scale;
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
+            Folder folder = new Folder { id = Config.NewId(), name = name, x = px.X / scale - 46, y = px.Y / scale - 42, apps = new List<string>() };
             config.folders.Add(folder);
+            if (config.realIcons) Shortcuts.Write(folder, false);
             Save();
-            if (config.realIcons) { Shortcuts.Write(folder, visible); Save(); }
-            else
-            {
-                Tile tile = new Tile(folder, this);
-                tiles.Add(tile);
-                if (visible) tile.Show();
-            }
+            AddTile(folder);
             return folder;
         }
 

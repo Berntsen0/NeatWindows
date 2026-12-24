@@ -1,4 +1,4 @@
-# Drives the phone-style folder view with the real mouse. Uses its own config and dummy files named "zz NW".
+# Drives the folder icons and the opened folder with the real mouse. Uses its own config and dummy files named "zz NW".
 $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
 Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -19,10 +19,23 @@ public static class In {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, IntPtr e);
+  [StructLayout(LayoutKind.Sequential)] struct RC { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RC r);
+  // Is a full-screen window (the opened folder) showing?
+  public static bool Big(uint pid) { bool big = false; EnumWindows((h,l) => { uint p; GetWindowThreadProcessId(h, out p); if (p==pid && IsWindowVisible(h)) { RC r; GetWindowRect(h, out r); if (r.R - r.L > 800) big = true; } return true; }, IntPtr.Zero); return big; }
   public static int Windows(uint pid) { int n = 0; EnumWindows((h,l) => { uint p; GetWindowThreadProcessId(h, out p); if (p==pid && IsWindowVisible(h)) n++; return true; }, IntPtr.Zero); return n; }
   [StructLayout(LayoutKind.Sequential)] struct LII { public uint size, time; }
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
   public static double Idle() { var i = new LII { size = 8 }; GetLastInputInfo(ref i); return unchecked((uint)Environment.TickCount - i.time) / 1000.0; }
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
+  public static uint Pixel(int x, int y) { IntPtr dc = GetDC(IntPtr.Zero); uint c = GetPixel(dc, x, y); ReleaseDC(IntPtr.Zero, dc); return c; }
+  // Milliseconds from pressing a key until the picture at a place changes.
+  public static double KeyToPixel(byte vk, int x, int y) {
+    uint before = Pixel(x, y); var t = System.Diagnostics.Stopwatch.StartNew(); keybd_event(vk, 0, 0, IntPtr.Zero);
+    while (Pixel(x, y) == before && t.ElapsedMilliseconds < 4000) { }
+    double ms = t.Elapsed.TotalMilliseconds; keybd_event(vk, 0, 2, IntPtr.Zero); return ms; }
   public static uint At(int x, int y) { uint p; GetWindowThreadProcessId(WindowFromPoint(new PT { x=x, y=y }), out p); return p; }
   public static uint Front() { uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p); return p; }
 }
@@ -35,7 +48,7 @@ $work = Join-Path $env:TEMP 'neatwindows-phone'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 $work = (New-Item -ItemType Directory $work).FullName; $cfg = "$work\config.json"
 $desk = [Environment]::GetFolderPath('Desktop')
-if (Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*') { throw 'leftover zz NW files on the desktop' }
+if (Get-ChildItem $desk -Force | Where-Object { $_.Name -like 'zz NW*' -or $_.Name -like 'outside*.lnk' }) { throw 'leftover zz NW files on the desktop' }
 $script:failed = 0
 function WaitFor($test) { $t = [Diagnostics.Stopwatch]::StartNew(); do { try { $ok = & $test } catch { $ok = $false }; if (-not $ok) { Start-Sleep -Milliseconds 80 } } while (-not $ok -and $t.ElapsedMilliseconds -lt 6000); [bool]$ok }
 function Check($what, $test) { $ok = WaitFor $test; if (-not $ok) { $script:failed++ }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
@@ -43,7 +56,7 @@ function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
 function Apps { @((Config).folders[0].apps | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) }
 function Hidden($p) { [bool]((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::Hidden) }
 function IconAt($p) { $q = New-Object DesktopView+POINT; if ([DesktopView]::FindOnScreen($p, [ref]$q)) { $q } }
-function IsOpen { [In]::Windows($app.Id) -gt 0 }
+function IsOpen { [In]::Big($app.Id) }
 function To($pt) { [In]::SetCursorPos($pt[0], $pt[1]) | Out-Null; Start-Sleep -Milliseconds 40 }
 function Down { $c = [Windows.Forms.Cursor]::Position; if ([In]::At($c.X, $c.Y) -ne $app.Id) { Shot 'blocked'; throw "not over the test window; not clicking. open=$(IsOpen) at $($c.X),$($c.Y) is $((Get-Process -Id ([In]::At($c.X, $c.Y))).ProcessName), front is $((Get-Process -Id ([In]::Front())).ProcessName)" }; [In]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 40 }
 function Up { [In]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 40 }
@@ -59,6 +72,8 @@ function SendText($text) {
   }
   if ($enter) { Key 13; Key 13 $true }; if ($esc) { Key 27; Key 27 $true }
 }
+function Double($pt) { To $pt; Down; Up; Down; Up }
+function Reveal { [In]::keybd_event(0x87,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [In]::keybd_event(0x87,0,2,[IntPtr]::Zero); Start-Sleep -Milliseconds 80 }
 function Drag($a, $b) { To $a; Down; foreach ($n in 1..12) { To @([int]($a[0]+($b[0]-$a[0])*$n/12), [int]($a[1]+($b[1]-$a[1])*$n/12)) }; Start-Sleep -Milliseconds 150; Up }
 function Open { To $home0; Start-Process $exe -ArgumentList "`"$cfg`" --folder $($script:id)" -Wait; WaitFor { IsOpen } | Out-Null; Start-Sleep -Milliseconds 500; if ([In]::Front() -ne $app.Id) { Click $gap }; if (-not (WaitFor { (IsOpen) -and [In]::Front() -eq $app.Id })) { throw "view did not open: open=$(IsOpen) front=$((Get-Process -Id ([In]::Front())).ProcessName)" }; Start-Sleep -Milliseconds 600 }
 function Shot($n) { $b = New-Object Drawing.Bitmap $s.Width, $s.Height; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size); $r = New-Object Drawing.Rectangle ([int]($s.Width/2-420)), ([int]($s.Height/2-330)), 840, 660; $c = $b.Clone($r, $b.PixelFormat); $c.Save("$work\$n.png"); $g.Dispose(); $b.Dispose(); $c.Dispose() }
@@ -77,75 +92,93 @@ $sh = New-Object -ComObject WScript.Shell
 foreach ($p in $a, $b) { $l = $sh.CreateShortcut($p); $l.TargetPath = "$env:WINDIR\System32\charmap.exe"; $l.Save() }
 $sys = "$env:WINDIR\System32"
 $apps = 'notepad','calc','mspaint','charmap','cmd','Taskmgr','write','control','osk','magnify' | ForEach-Object { "$sys\$_.exe" }
-[IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); holdMs=300; visibleSeconds=30; realIcons=$true; folders=@(@{ name='zz NW box'; apps=$apps }) } | ConvertTo-Json -Depth 5))
+[IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; realIcons=$false; folders=@(@{ name='zz NW box'; x=700; y=500; apps=$apps }) } | ConvertTo-Json -Depth 5))
+$doc = "$desk\zz NW doc.txt"; $outside = "$work\outside.txt"; 'x' | Set-Content $doc; 'x' | Set-Content $outside
+$tile = @(746, 542)   # middle of the folder icon at 700,500
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $bin = "$($desk.Substring(0,3))`$Recycle.Bin\$sid"
 $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
 try {
   Check 'starts' { (Config).folders[0].id }
   $script:id = (Config).folders[0].id
-  Start-Process $exe -ArgumentList "`"$cfg`" --folder $id `"$a`" `"$b`"" -Wait
-  Check 'files added and hidden' { (Apps).Count -eq 12 -and (Hidden $a) -and (Hidden $b) }
-  Check 'folder icon on desktop' { IconAt "$desk\zz NW box.lnk" }
+  Start-Sleep 1
+  $ms = foreach ($n in 1..4) { [math]::Round([In]::KeyToPixel(0x87, $tile[0] - 30, $tile[1])); WaitFor { [In]::Windows($app.Id) -eq 0 } | Out-Null; Start-Sleep -Milliseconds 200 }
+  Check "hotkey to screen within 100 ms ($($ms -join ', ') ms)" { ($ms | Measure-Object -Maximum).Maximum -lt 100 }
+  Start-Process $exe -ArgumentList "`"$cfg`" --folder $id `"$a`" `"$b`" `"$doc`" `"$outside`"" -Wait
+  Check 'files added, desktop ones hidden' { (Apps).Count -eq 14 -and (Hidden $a) -and (Hidden $b) -and (Hidden $doc) -and -not (Hidden $outside) }
 
-  Open; Shot 'page1'
-  [In]::mouse_event(0x800,0,0,-120,[IntPtr]::Zero); Start-Sleep -Milliseconds 500; Shot 'page2'
-  Drag (Cell 0) @(((Cell 0)[0] + 150), (Cell 0)[1]); Start-Sleep -Milliseconds 400    # swipe back
+  # The folder icon
+  Reveal; Click $tile; Start-Sleep -Milliseconds 700
+  Check 'one click on a folder does not open it' { -not (IsOpen) }
+  Drag $tile @(($tile[0] + 200), ($tile[1] + 60))
+  Check 'dragging a folder moves it' { [math]::Abs((Config).folders[0].x - 900) -lt 25 -and [math]::Abs((Config).folders[0].y - 560) -lt 25 }
+  $tile = @(($tile[0] + 200), ($tile[1] + 60)); Double $tile
+  Check 'double-click opens it' { IsOpen }; Start-Sleep -Milliseconds 600
 
-  To (Cell 0); Down; Start-Sleep -Milliseconds 700; Up; Start-Sleep -Milliseconds 300; Shot 'edit'
-  Check 'holding an app does not launch it' { IsOpen }
+  # Selecting
+  Click (Cell 1); Start-Sleep -Milliseconds 700; Check 'one click on an app does not launch it' { IsOpen }
+  Shot 'selected'
   Drag (Cell 0) (Cell 2)
-  Check 'dragging reorders' { ((Apps)[0..3] -join ',') -eq 'calc,mspaint,notepad,charmap' }
-  Click (Badge 1)
-  Check 'badge removes' { (Apps) -notcontains 'mspaint' -and (Apps).Count -eq 11 }
+  Check 'dragging sorts, without edit mode' { ((Apps)[0..3] -join ',') -eq 'calc,mspaint,notepad,charmap' }
+  Click (Cell 0); Key 0x11; Click (Cell 1); Key 0x11 $true
+  Drag (Cell 0) (Cell 4)
+  Check 'two selected apps move together' { ((Apps)[0..4] -join ',') -eq 'notepad,charmap,cmd,Taskmgr,calc' -and (Apps)[5] -eq 'mspaint' }
 
-  # Drag to the right edge to reach page 2, then bring that app back: a page flip while dragging.
-  $edge = @([int]($left + 394 - 20), [int]($top + 250))
-  To (Cell 0); Down; To @(((Cell 0)[0] + 20), (Cell 0)[1]); To $edge; Start-Sleep -Milliseconds 1000; To (Cell 1); Start-Sleep -Milliseconds 200; Up
-  Check 'dragging to the edge moves to the next page' { [array]::IndexOf((Apps), 'calc') -ge 9 }
-
-  # a and b are on page 2 now; drag one of them out onto the desktop.
-  $n = [array]::IndexOf((Apps), 'zz NW b') - 9
-  Drag (Cell $n) $away
-  Check 'dragged out: gone from folder, visible' { (Apps) -notcontains 'zz NW b' -and -not (Hidden $b) }
-  Check 'dragged out: lands where it was dropped' { $q = IconAt $b; [math]::Abs($q.x + 24 - $away[0]) -lt 80 -and [math]::Abs($q.y + 24 - $away[1]) -lt 80 }
+  # Edit mode still works
+  To (Cell 0); Down; Start-Sleep -Milliseconds 700; Up; Start-Sleep -Milliseconds 300; Shot 'edit'
+  Click (Badge 5); Check 'badge removes' { (Apps) -notcontains 'mspaint' -and (Apps).Count -eq 13 }
   SendText '{ESC}'; Start-Sleep -Milliseconds 200; Check 'Esc ends edit mode first' { IsOpen }
-  SendText '{ESC}'; Check 'Esc again closes' { -not (IsOpen) }
 
-  $was = IconAt "$desk\zz NW box.lnk"
-  Open; $old = 'zz NW box'
-  foreach ($name in 'zz NW one', 'zz NW two', 'zz NW three', 'zz NW new name') {
-    Click $titleAt; Start-Sleep -Milliseconds 200; SendText "$name{ENTER}"
-    Check "rename to '$name'" { (Config).folders[0].name -eq $name -and (Test-Path "$desk\$name.lnk") -and -not (Test-Path "$desk\$old.lnk") }
-    Start-Sleep -Milliseconds 2500   # Explorer can still move it after a while
-    $q = IconAt "$desk\$name.lnk"
-    Check "  icon keeps its place ($($was.x),$($was.y) / $($q.x),$($q.y))" { $q.x -eq $was.x -and $q.y -eq $was.y }
-    $old = $name
-  }
-  Click $away; Check 'clicking outside closes' { -not (IsOpen) }
+  # Page 2 holds: magnify, a, b, doc, outside (index 8..12)
+  function At($name) { [array]::IndexOf((Apps), $name) }
+  [In]::mouse_event(0x800,0,0,-120,[IntPtr]::Zero); Start-Sleep -Milliseconds 500; Shot 'page2'
 
+  # Rename and delete a desktop file
+  Click (Cell ((At 'zz NW doc') - 9)); Key 0x71; Key 0x71 $true; Start-Sleep -Milliseconds 200; SendText 'zz NW Letter{ENTER}'
+  Check 'F2 renames the file' { (Test-Path "$desk\zz NW Letter.txt") -and -not (Test-Path $doc) -and (Apps) -contains 'zz NW Letter' -and (Hidden "$desk\zz NW Letter.txt") }
+  $inBin = @(Get-ChildItem -LiteralPath $bin -Force | ForEach-Object Name)
+  Start-Sleep -Milliseconds 300; Key 0x2E; Key 0x2E $true
+  Check 'Delete deletes it' { -not (Test-Path "$desk\zz NW Letter.txt") -and (Apps) -notcontains 'zz NW Letter' -and @((Config).hidden | Where-Object { $_ -like '*Letter*' }).Count -eq 0 }
+  $new = @(Get-ChildItem -LiteralPath $bin -Force | Where-Object { $inBin -notcontains $_.Name }); $r = $new | Where-Object Name -like '$R*'
+  Check 'it is in the Recycle Bin, and visible if restored' { $r -and -not ((Get-Item -LiteralPath $r.FullName -Force).Attributes -band [IO.FileAttributes]::Hidden) }
+  $new | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+
+  # A file that is not on the desktop must survive the Delete key.
+  Click (Cell ((At 'outside') - 9)); Key 0x2E; Key 0x2E $true; Start-Sleep 1
+  Check 'Delete leaves files elsewhere alone' { (Test-Path $outside) -and (Apps) -contains 'outside' }
+  Check 'and the folder stays open' { IsOpen }
+
+  # Out to the desktop
+  Drag (Cell ((At 'zz NW b') - 9)) $away
+  Check 'dragged out: gone from folder, visible' { (Apps) -notcontains 'zz NW b' -and -not (Hidden $b) }
+  Check 'folder closes to show the desktop' { -not (IsOpen) }
+  Check 'lands where it was dropped' { $q = IconAt $b; [math]::Abs($q.x + 24 - $away[0]) -lt 80 -and [math]::Abs($q.y + 24 - $away[1]) -lt 80 }
+  Open; [In]::mouse_event(0x800,0,0,-120,[IntPtr]::Zero); Start-Sleep -Milliseconds 400
+  Drag (Cell ((At 'outside') - 9)) @(($away[0] - 200), $away[1])
+  $made = "$desk\outside.txt.lnk", "$desk\outside.lnk"
+  Check 'a file from elsewhere becomes a shortcut' { (Test-Path $outside) -and @($made | Where-Object { Test-Path $_ }).Count -eq 1 }
+  Check 'folder closed again' { -not (IsOpen) }
+
+  # Rename the folder, launch
+  Open; Click $titleAt; Start-Sleep -Milliseconds 200; SendText 'zz NW New name{ENTER}'
+  Check 'click on the title renames the folder' { (Config).folders[0].name -ceq 'zz NW New name' }
   $before = @(Get-Process charmap -ErrorAction SilentlyContinue | ForEach-Object Id)
-  Open; Click (Cell ([array]::IndexOf((Apps), 'charmap')))
-  Check 'clicking launches' { @(Get-Process charmap | Where-Object { $before -notcontains $_.Id }).Count -eq 1 }
+  Double (Cell (At 'charmap'))
+  Check 'double-click launches once and closes' { @(Get-Process charmap | Where-Object { $before -notcontains $_.Id }).Count -eq 1 -and -not (IsOpen) }
   Get-Process charmap | Where-Object { $before -notcontains $_.Id } | Stop-Process
-  Check 'and closes the folder' { -not (IsOpen) }
 
-  # New folder from a desktop icon, then empty it.
-  $spot = IconAt $b
-  To $home0; Start-Process $exe -ArgumentList "`"$cfg`" --new `"$b`"" -Wait
+  # New folder from a desktop icon, then empty it
+  $spot = IconAt $b; To $home0; Start-Process $exe -ArgumentList "`"$cfg`" --new `"$b`"" -Wait
   Check 'new folder made from an icon' { (Config).folders.Count -eq 2 -and (Hidden $b) }
-  $f = (Config).folders[1]; "      suggested name: $($f.name)"
-  Check 'new folder takes the icon''s place' { $q = IconAt $f.shortcut; [math]::Abs($q.x - $spot.x) -lt 80 -and [math]::Abs($q.y - $spot.y) -lt 80 }
-  Check 'and opens' { IsOpen }; Start-Sleep -Milliseconds 600
+  Check 'in the place of that icon' { $f = (Config).folders[1]; [math]::Abs($f.x + 46 - $spot.x - 24) -lt 10 -and [math]::Abs($f.y + 42 - $spot.y - 24) -lt 10 }
+  Check 'and opens' { IsOpen }; Start-Sleep -Milliseconds 700
   To (Cell 0); Down; Start-Sleep -Milliseconds 700; Up; Click (Badge 0)
-  Check 'folder disappears with its last app' { (Config).folders.Count -eq 1 -and -not (Test-Path -LiteralPath $f.shortcut) -and -not (Hidden $b) -and -not (IsOpen) }
-  Open; To $titleAt; [In]::mouse_event(8,0,0,0,[IntPtr]::Zero); [In]::mouse_event(16,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 500; Shot 'menu'
-  Key 0x26; Key 0x26 $true; Start-Sleep -Milliseconds 100; SendText '{ENTER}'      # Up: the last item
-  Check 'removing a folder brings its hidden icons back' { (Config).folders.Count -eq 0 -and -not (Hidden $a) -and -not (Test-Path "$desk\zz NW new name.lnk") }
+  Check 'folder disappears with its last app' { (Config).folders.Count -eq 1 -and -not (Hidden $b) -and -not (IsOpen) }
   Check 'no errors logged' { -not (Test-Path "$cfg.errors.log") }
 } finally {
-  [In]::mouse_event(4,0,0,0,[IntPtr]::Zero)
+  [In]::mouse_event(4,0,0,0,[IntPtr]::Zero); foreach ($k in 0x87, 0x11) { [In]::keybd_event($k,0,2,[IntPtr]::Zero) }
   if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 20 }
-  if ($f -and (Test-Path -LiteralPath $f.shortcut)) { Remove-Item -LiteralPath $f.shortcut -Force }
   Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
   Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
+  foreach ($m in "$desk\outside.txt.lnk", "$desk\outside.lnk") { if ((Test-Path $m) -and $sh.CreateShortcut($m).TargetPath -eq $outside) { Remove-Item $m } }
 }
 "$($script:failed) failed, $([int]$clock.Elapsed.TotalSeconds) s"

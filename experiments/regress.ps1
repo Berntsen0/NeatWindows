@@ -4,7 +4,14 @@ $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
 Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 Add-Type @"
 using System; using System.Runtime.InteropServices;
-public static class In { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, IntPtr e); }
+public static class In {
+  delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, IntPtr e);
+  public static int Windows(uint pid) { int n = 0; EnumWindows((h,l) => { uint p; GetWindowThreadProcessId(h, out p); if (p==pid && IsWindowVisible(h)) n++; return true; }, IntPtr.Zero); return n; }
+}
 "@
 $exe = "$PSScriptRoot\NeatWindows-test.exe"
 $work = Join-Path $env:TEMP 'neatwindows-regress'
@@ -55,18 +62,20 @@ try {
   Check 'old paths are gone' { -not ((Config).folders[0].apps -contains $a) -and -not ((Config).folders[0].apps -contains $b) }
 
   Remove-Item -LiteralPath $c -Force; Dummy $c; WaitFor { -not (Hidden (Box).FullName) }; Reveal
-  Check 'shortcut remade by an updater is hidden again' { Hidden $c }
+  WaitFor { [In]::Windows($app.Id) -eq 0 }; Reveal; Check 'shortcut remade by an updater is hidden again' { Hidden $c }
 
-  WaitFor { Hidden (Box).FullName }
-  Rename-Item -LiteralPath (Ours | Where-Object Name -like '*(2)*').FullName 'zz NW box renamed.lnk'
-  Reveal
-  Check 'renamed folder icon: folder takes the name' { (Config).folders[0].name -eq 'zz NW box renamed' }
-  Check 'renamed folder icon: no duplicate' { (Ours).Count -eq 2 }      # it and the user's own
-  Check 'renamed folder icon: revealed' { Shown "$desk\zz NW box renamed.lnk" }
-  Check 'renamed folder icon: hides again' { -not (Shown "$desk\zz NW box renamed.lnk") }
-
-  Key 0x87; Start-Sleep -Milliseconds 100; Key 0x86; Start-Sleep -Milliseconds 700; Key 0x86 $true; Key 0x87 $true; Start-Sleep 1
-  Check 'hotkey plus another key does not reveal' { -not (Shown "$desk\zz NW box renamed.lnk") }
+  Stop-Process -Id $app.Id; WaitFor { $app.HasExited }
+  Rename-Item -LiteralPath (Box).FullName 'zz NW box renamed.lnk'
+  $script:app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
+  Check 'folder icon renamed while not running: folder takes the name' { (Config).folders[0].name -eq 'zz NW box renamed' }
+  Check 'and there is no duplicate' { (Ours).Count -eq 2 }      # it and the user's own
+  Check 'shortcut is hidden while running' { Hidden "$desk\zz NW box renamed.lnk" }
+  WaitFor { [In]::Windows($app.Id) -eq 0 }
+  Key 0x87; Check 'hotkey reveals' { [In]::Windows($app.Id) -gt 0 }
+  Key 0x86; Check 'another key with the hotkey hides them again' { [In]::Windows($app.Id) -eq 0 }
+  Key 0x86 $true; Key 0x87 $true
+  Key 0x86; Key 0x87; Start-Sleep -Milliseconds 500; $n = [In]::Windows($app.Id); Key 0x87 $true; Key 0x86 $true
+  Check 'hotkey as part of another shortcut does not reveal' { $n -eq 0 }
   Check 'one icon file per folder' { @(Get-ChildItem "$work\icons").Count -eq 1 }
 
   # Recycle Bin: the file must come back visible if the user restores it.

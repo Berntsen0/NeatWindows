@@ -136,6 +136,63 @@ namespace NeatWindows
             catch (UnauthorizedAccessException) { return false; }
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct SHFILEOPSTRUCT
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pFrom;
+            [MarshalAs(UnmanagedType.LPWStr)] public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)] public bool aborted;
+            public IntPtr mappings;
+            [MarshalAs(UnmanagedType.LPWStr)] public string title;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
+
+        // To the Recycle Bin; Windows warns if the file would be deleted for good instead. A shortcut
+        // is deleted itself, never what it points to. True if the file is gone.
+        public static bool Recycle(string path, IntPtr window)
+        {
+            if (!OnDesktop(path) || !Exists(path)) return false;
+            var op = new SHFILEOPSTRUCT
+            {
+                hwnd = window,
+                wFunc = 3 /* FO_DELETE */,
+                pFrom = path + "\0\0",
+                fFlags = 0x40 | 0x10 | 0x4000 /* ALLOWUNDO | NOCONFIRMATION | WANTNUKEWARNING */
+            };
+            return SHFileOperation(ref op) == 0 && !op.aborted && !Exists(path);
+        }
+
+        // Renames a file and keeps the folders and records pointing at it.
+        public static void Move(Config c, string path, string target)
+        {
+            if (Directory.Exists(path)) Directory.Move(path, target);
+            else File.Move(path, target);
+            Moved(c, path, target);
+        }
+
+        static void Moved(Config c, string path, string now)
+        {
+            foreach (Folder f in c.folders)
+            {
+                int i = f.apps.FindIndex(a => Same(a, path));
+                if (i < 0) continue;
+                if (f.apps.Any(a => Same(a, now)) && !Same(path, now)) f.apps.RemoveAt(i);
+                else f.apps[i] = now;
+            }
+            string id;
+            c.ids.TryGetValue(path, out id);
+            c.ids.Remove(path);
+            c.ids[now] = id;
+            if (c.hidden.RemoveAll(h => Same(h, path)) == 0) return;
+            // Only desktop files need hiding. If unhiding fails, keep it on record.
+            if (OnDesktop(now) || !TrySetHidden(now, false)) c.hidden.Add(now);
+        }
+
         // False if the file is on a desktop but could not be hidden (no rights to the Public Desktop).
         public static bool Hide(Config c, string path, Action save)
         {
@@ -202,21 +259,7 @@ namespace NeatWindows
 
                 string now = FileIds.Find(known);
                 if (now == null || now.IndexOf(@"\$Recycle.Bin\", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                foreach (Folder f in c.folders)
-                {
-                    int i = f.apps.FindIndex(a => Same(a, path));
-                    if (i < 0) continue;
-                    if (f.apps.Any(a => Same(a, now))) f.apps.RemoveAt(i);
-                    else f.apps[i] = now;
-                }
-                c.ids.Remove(path);
-                c.ids[now] = known;
-                if (filed)
-                {
-                    c.hidden.RemoveAll(h => Same(h, path));
-                    // Only desktop files need hiding. If this fails, keep it on record.
-                    if (OnDesktop(now) || !TrySetHidden(now, false)) c.hidden.Add(now);
-                }
+                Moved(c, path, now);
                 changed = true;
             }
 
