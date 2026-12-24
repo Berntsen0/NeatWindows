@@ -1,16 +1,11 @@
 // A small panel by the clock: weather, volume, network and keyboard language.
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Linq;
-using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
-using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -87,7 +82,7 @@ namespace NeatWindows
             Top = area.Bottom - 500;   // put right as soon as the height is known
             Capture(area);
 
-            Weather(owner.Config.taskbar.city);
+            CityWeather(owner.Config.taskbar.city);
             Volume();
             Network();
             Languages();
@@ -247,63 +242,20 @@ namespace NeatWindows
 
         // ---- Weather, from open-meteo.com. Only the city name from the settings is sent.
 
-        static string weatherCity, weatherText;
-        static DateTime weatherAt;
-
-        void Weather(string city)
+        void CityWeather(string city)
         {
             TextBlock name = Bold("Weather"), under = Words("", Soft, 12);
             Border circle = Dot('\u2601', Blue);
             ((TextBlock)circle.Child).FontFamily = new FontFamily("Segoe UI Symbol");
             body.Children.Add(Tile(Line(circle, name, under)));
             if (city.Length == 0) { under.Text = "Set a city in NeatWindows settings"; return; }
-            bool fresh = city == weatherCity && DateTime.UtcNow - weatherAt < TimeSpan.FromMinutes(15);
-            Action<string> show = result =>
-            {
-                int colon = result.IndexOf(": ");
-                name.Text = colon < 0 ? "Weather" : result.Substring(0, colon);
-                under.Text = colon < 0 ? result : result.Substring(colon + 2);
-            };
-            if (fresh) { show(weatherText); return; }
             under.Text = "Loading...";
-            ThreadPool.QueueUserWorkItem(delegate
+            Weather.Get(city, data =>
             {
-                string result;
-                bool ok = false;
-                try
-                {
-                    result = Fetch(city);
-                    ok = true;
-                }
-                catch (Exception ex) { result = "Not available: " + ex.Message; }
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    show(result);
-                    if (ok) { weatherCity = city; weatherText = result; weatherAt = DateTime.UtcNow; }
-                }));
+                if (data.Error != null) { under.Text = data.Error; return; }
+                name.Text = data.Place;
+                under.Text = Math.Round(data.Temperature) + " \u00B0C, " + WeatherData.Sky(data.Code).ToLowerInvariant();
             });
-        }
-
-        static string Fetch(string city)
-        {
-            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;   // TLS 1.2
-            var places = Get("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + Uri.EscapeDataString(city));
-            object found;
-            if (!places.TryGetValue("results", out found)) return "No place called " + city + ".";
-            var place = (Dictionary<string, object>)((IList)found)[0];
-            var now = (Dictionary<string, object>)Get(string.Format(CultureInfo.InvariantCulture,
-                "https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&current_weather=true",
-                place["latitude"], place["longitude"]))["current_weather"];
-            int code = Convert.ToInt32(now["weathercode"]);
-            string sky = code == 0 ? "Clear" : code <= 3 ? "Cloudy" : code <= 48 ? "Fog" : code <= 67 ? "Rain"
-                : code <= 77 ? "Snow" : code <= 82 ? "Showers" : code <= 86 ? "Snow showers" : "Thunder";
-            return place["name"] + ": " + Math.Round(Convert.ToDouble(now["temperature"])) + " \u00B0C, " + sky.ToLowerInvariant();
-        }
-
-        static Dictionary<string, object> Get(string url)
-        {
-            using (var web = new WebClient { Encoding = Encoding.UTF8 })
-                return (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(web.DownloadString(url));
         }
 
         // ---- Volume

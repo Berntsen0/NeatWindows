@@ -224,6 +224,9 @@ namespace NeatWindows
 
         static double WidthFor(Look look) { return Math.Max(92, look.tileSize + 20); }
 
+        // The size of a closed folder's window.
+        public static Size SizeFor(Look look) { return new Size(WidthFor(look), Above + look.tileSize + (look.labels == true ? 41 : Above)); }
+
         public Tile(Folder folder, Controller owner)
         {
             Folder = folder;
@@ -359,8 +362,8 @@ namespace NeatWindows
         // Builds it again after the look or the folder's own colour changed. The saved place stays.
         public void Restyle()
         {
-            Width = WidthFor(Theme.Look);
-            Height = Above + Theme.Look.tileSize + (Theme.Look.labels == true ? 41 : Above);
+            Width = SizeFor(Theme.Look).Width;
+            Height = SizeFor(Theme.Look).Height;
             ToSavedPlace();
             RefreshPreview();
         }

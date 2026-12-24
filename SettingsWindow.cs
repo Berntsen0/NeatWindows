@@ -19,10 +19,10 @@ using Forms = System.Windows.Forms;
 
 namespace NeatWindows
 {
-    class SettingsWindow : Window
+    partial class SettingsWindow : Window
     {
-        const int GeneralPage = 0, AppearancePage = 1, FoldersPage = 2, AboutPage = 3;
-        static readonly string[] Pages = { "General", "Appearance", "Folders", "About" };
+        const int GeneralPage = 0, AppearancePage = 1, FoldersPage = 2, WidgetsPage = 3, AboutPage = 4;
+        static readonly string[] Pages = { "General", "Appearance", "Folders", "Widgets", "About" };
 
         readonly Controller owner;
         readonly Grid root = new Grid();
@@ -87,6 +87,7 @@ namespace NeatWindows
                 if (nav.SelectedIndex < 0 || nav.SelectedIndex == page) return;
                 CommitName();
                 page = nav.SelectedIndex;
+                addedNote = null;
                 Build();
                 scroll.ScrollToTop();
             };
@@ -95,10 +96,10 @@ namespace NeatWindows
             PreviewKeyUp += RecordUp;
             Deactivated += delegate { StopRecording(); };
             SourceInitialized += delegate { PaintTitleBar(); };
-            // Folders can change from the desktop while the window is open.
+            // Folders and widgets can change from the desktop while the window is open.
             watch.Tick += delegate
             {
-                if (page != FoldersPage || Signature() == shown) return;
+                if (!(page == FoldersPage && Signature() != shown || page == WidgetsPage && WidgetSignature() != shown)) return;
                 CommitName();
                 Build();
             };
@@ -123,6 +124,7 @@ namespace NeatWindows
         public void Reload()
         {
             nameBox = null;   // what was being typed is older than the file
+            commits.Clear();
             Paint();
             Build();
         }
@@ -134,12 +136,14 @@ namespace NeatWindows
             nameBox = null;
             folderList = null;
             detail = null;
+            commits.Clear();
             double offset = scroll.VerticalOffset;
             var body = new StackPanel { Margin = new Thickness(28, 20, 28, 28), MaxWidth = 660, HorizontalAlignment = HorizontalAlignment.Stretch };
             body.Children.Add(new TextBlock { Text = Pages[page], FontSize = 24, FontWeight = FontWeights.SemiBold });
             if (page == GeneralPage) General(body);
             else if (page == AppearancePage) Appearance(body);
             else if (page == FoldersPage) Folders(body);
+            else if (page == WidgetsPage) WidgetsList(body);
             else About(body);
             scroll.Content = body;
             scroll.ScrollToVerticalOffset(offset);
@@ -607,8 +611,10 @@ namespace NeatWindows
                 });
         }
 
+        // Saves what has been typed in any field of the page.
         void CommitName()
         {
+            foreach (Action commit in commits.ToList()) commit();
             if (nameBox == null || nameBox.Text == nameWas) return;
             Folder f = Selected();
             string name = nameBox.Text.Trim();
@@ -631,6 +637,7 @@ namespace NeatWindows
                 "Drop icons on a folder to put them away.",
                 "Drag an icon out of a folder to take it back.",
                 "Right-click a folder for more choices.",
+                "Add clocks, notes and other widgets on the Widgets page.",
                 "Right-click the empty desktop to make a new folder."
             };
             var lines = new StackPanel { Margin = new Thickness(0, 12, 0, 12) };
@@ -650,7 +657,7 @@ namespace NeatWindows
                 "Restore", "Show all hidden files on the desktop again? Your folders stay as they are.",
                 () => owner.RestoreAll());
 
-            List<string> backups = owner.Backups().Take(5).ToList();
+            List<string> backups = owner.Backups().Take(6).ToList();
             if (backups.Count == 0) return;
             card = Section(body, "Earlier settings");
             foreach (string b in backups)
@@ -660,13 +667,16 @@ namespace NeatWindows
                 {
                     Config c = Config.Load(file);
                     what = c.folders.Count + (c.folders.Count == 1 ? " folder" : " folders") + " with "
-                        + c.folders.Sum(f => f.apps.Count) + " icons in total.";
+                        + c.folders.Sum(f => f.apps.Count) + " icons in total, and "
+                        + c.widgets.Count + (c.widgets.Count == 1 ? " widget." : " widgets.");
                 }
                 catch (Exception) { continue; }   // damaged: nothing to go back to
-                bool last = file.EndsWith("-before-restore.json");
-                string name = last ? "Before you last went back" : File.GetLastWriteTime(file).ToString("d MMMM yyyy, HH:mm");
+                string name = file.EndsWith("-before-restore.json") ? "Before you last went back"
+                    : file.EndsWith("-before-restore-2.json") ? "Before the time before that"
+                    : File.GetLastWriteTime(file).ToString("d MMMM yyyy, HH:mm");
                 Confirm(card, name, what, "Go back",
-                    "Go back to these folders and settings? Files that were not in a folder then return to the desktop. Nothing is deleted.",
+                    "Go back to these folders, widgets and settings? Files that were not in a folder then return to the desktop, and no files are deleted. "
+                    + "Widgets and saved presets made since then go away, with what was written in them. They are kept under \"Before you last went back\".",
                     () => owner.RestoreBackup(file));
             }
         }

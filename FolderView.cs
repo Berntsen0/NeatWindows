@@ -1559,7 +1559,8 @@ namespace NeatWindows
                 Folder target = owner.FolderAt(px);
                 if (target == folder) target = null;
                 owner.ShowDropTarget(target);
-                dragHint.Text = target != null ? "Move to " + target.name : "Put on the desktop";
+                dragHint.Text = target != null ? "Move to " + target.name
+                    : owner.Widgets.AppTakerAt(px) != null ? "Add to the launcher" : "Put on the desktop";
                 dragWindow.Left = px.X / scale - dragWindow.Width / 2;
                 dragWindow.Top = px.Y / scale - picture.Height / 2;
                 if (!dragWindow.IsVisible)
@@ -1628,6 +1629,14 @@ namespace NeatWindows
             }
             var px = Forms.Cursor.Position;
             Folder target = owner.FolderAt(px);
+            // A launcher only points at them, so they stay in this folder.
+            WidgetView launcher = target == null ? owner.Widgets.AppTakerAt(px) : null;
+            if (launcher != null)
+            {
+                string[] apps = movers.Select(c => c.App).ToArray();
+                Later(() => launcher.Dropped(apps));
+                return;
+            }
             if (target == null || target == folder) { TakeOut(movers, px); return; }
             owner.MoveApps(folder, movers.Select(c => c.App).ToList(), target);
             foreach (Cell c in movers) Forget(c);

@@ -22,6 +22,7 @@ namespace NeatWindows
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint which);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
 
         const int WM_WINDOWPOSCHANGING = 0x46, WM_WINDOWPOSCHANGED = 0x47;
         const uint NoSize = 1, NoMove = 2, NoZOrder = 4, NoActivate = 0x10;
@@ -112,6 +113,8 @@ namespace NeatWindows
             if (at == IntPtr.Zero) return new IntPtr(1);   // HWND_BOTTOM
             do at = GetWindow(at, 3 /* GW_HWNDPREV */);
             while (at != IntPtr.Zero && (at == self || (ours.Contains(at) && at != front)));
+            // Going under a topmost window (as after Win+D) would make ours topmost too.
+            if (at != IntPtr.Zero && (GetWindowLong(at, -20) & 8 /* WS_EX_TOPMOST */) != 0) return IntPtr.Zero;
             return at;   // zero is HWND_TOP: the desktop itself is in front
         }
 
@@ -125,6 +128,16 @@ namespace NeatWindows
             if (on) return;
             raised = IntPtr.Zero;
             Place(w);
+        }
+
+        // Is the desktop in front of one of our windows?
+        public static bool Covered(Window w)
+        {
+            IntPtr h = new WindowInteropHelper(w).Handle, at = Host();
+            if (h == IntPtr.Zero || at == IntPtr.Zero || h == raised) return false;
+            do at = GetWindow(at, 3 /* GW_HWNDPREV */);
+            while (at != IntPtr.Zero && at != h);
+            return at == IntPtr.Zero;
         }
 
         // Needed before showing: "Show desktop" (Win+D) moves the desktop above other windows.

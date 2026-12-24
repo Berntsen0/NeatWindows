@@ -208,13 +208,32 @@ namespace NeatWindows
             return new Point(area.Left + column * w, area.Top + row * h);
         }
 
+        // For things of other sizes, such as widgets: the same grid, with the whole thing on the screen.
+        public static Point Snap(Point at, Size size, Size cell, Rect area)
+        {
+            double x = area.Left + Math.Max(0, Math.Round((at.X - area.Left) / cell.Width)) * cell.Width;
+            double y = area.Top + Math.Max(0, Math.Round((at.Y - area.Top) / cell.Height)) * cell.Height;
+            while (x + size.Width > area.Right && x - cell.Width >= area.Left) x -= cell.Width;
+            while (y + size.Height > area.Bottom && y - cell.Height >= area.Top) y -= cell.Height;
+            return new Point(x, y);
+        }
+
         // The free cell closest to a place; the snapped place itself if every cell is taken.
         public static Point Free(Point at, Size size, Rect area, Func<Rect, bool> taken)
         {
-            Point best = Snap(at, size, area);
+            return Free(at, size, new Size(size.Width + Gap, size.Height + Gap), area, taken, Snap(at, size, area));
+        }
+
+        public static Point Free(Point at, Size size, Size cell, Rect area, Func<Rect, bool> taken)
+        {
+            return Free(at, size, cell, area, taken, Snap(at, size, cell, area));
+        }
+
+        static Point Free(Point at, Size size, Size cell, Rect area, Func<Rect, bool> taken, Point best)
+        {
             double closest = double.MaxValue;
-            for (double y = area.Top; y + size.Height <= area.Bottom; y += size.Height + Gap)
-                for (double x = area.Left; x + size.Width <= area.Right; x += size.Width + Gap)
+            for (double y = area.Top; y + size.Height <= area.Bottom; y += cell.Height)
+                for (double x = area.Left; x + size.Width <= area.Right; x += cell.Width)
                 {
                     double d = (x - at.X) * (x - at.X) + (y - at.Y) * (y - at.Y);
                     if (d >= closest || taken(new Rect(new Point(x, y), size))) continue;
