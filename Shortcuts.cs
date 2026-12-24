@@ -99,7 +99,7 @@ namespace NeatWindows
                 l.SetPath(link.Target);
                 l.SetArguments(link.Arguments);
                 l.SetDescription(link.Description);
-                l.SetIconLocation(link.Icon, 0);
+                if (link.Icon != null) l.SetIconLocation(link.Icon, 0);
                 ((IPersistFile)o).Save(path, true);
             }
             finally { Marshal.FinalReleaseComObject(o); }
@@ -147,6 +147,23 @@ namespace NeatWindows
             if (found != null && !NameFits(found, f.name)) f.name = Path.GetFileNameWithoutExtension(found);
             f.shortcut = found;
             return found;
+        }
+
+        // For a file that is somewhere else: puts a shortcut to it on the desktop, or a copy if it is
+        // a shortcut itself. Returns the new path.
+        public static string PutOnDesktop(string file)
+        {
+            string ext = Path.GetExtension(file).ToLowerInvariant();
+            if (ext == ".lnk")
+            {
+                string copy = FreePath(Path.GetFileNameWithoutExtension(file));
+                File.Copy(file, copy);
+                File.SetAttributes(copy, FileAttributes.Normal);
+                return copy;
+            }
+            string path = FreePath(Icons.NameOf(file));
+            Save(path, new Link { Target = file, Arguments = "", Description = "", Icon = null });
+            return path;
         }
 
         // Creates or updates the shortcut, and renames it if the folder has a new name.
