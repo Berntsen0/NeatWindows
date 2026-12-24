@@ -70,13 +70,14 @@ namespace NeatWindows
             c.look = (c.look ?? new Look()).Check();
             c.taskbar = (c.taskbar ?? new TaskbarOptions()).Check();
             c.folders.RemoveAll(f => f == null);
-            c.hidden.RemoveAll(h => string.IsNullOrEmpty(h));
+            c.hidden.RemoveAll(h => string.IsNullOrWhiteSpace(h));
+            foreach (string blank in c.ids.Keys.Where(string.IsNullOrWhiteSpace).ToList()) c.ids.Remove(blank);
             var seen = new HashSet<string>();
             foreach (Folder f in c.folders)
             {
                 if (string.IsNullOrWhiteSpace(f.name)) f.name = "Folder";
                 if (f.apps == null) f.apps = new List<string>();
-                f.apps.RemoveAll(a => string.IsNullOrEmpty(a));
+                f.apps.RemoveAll(a => string.IsNullOrWhiteSpace(a));
                 if (string.IsNullOrEmpty(f.id) || !seen.Add(f.id)) seen.Add(f.id = NewId());
             }
             if (!File.Exists(path)) c.Save(path);
@@ -944,7 +945,8 @@ namespace NeatWindows
             var refused = new List<string>();
             foreach (string p in paths.ToList())
             {
-                if (Shortcuts.IsFolder(p)) continue;   // a folder cannot go inside a folder
+                // A script can pass a blank or mistyped path; stored, it would break the folder's shortcut.
+                if (!DesktopFiles.Exists(p) || Shortcuts.IsFolder(p)) continue;   // nor can a folder go inside a folder
                 if (!folder.apps.Contains(p, StringComparer.OrdinalIgnoreCase)) folder.apps.Add(p);
                 if (!config.ids.ContainsKey(p)) config.ids[p] = FileIds.Of(p);
                 if (!DesktopFiles.Hide(config, p, Save)) refused.Add(Path.GetFileNameWithoutExtension(p));
