@@ -13,7 +13,7 @@ $work = Join-Path $env:TEMP 'neatwindows-doubleclick'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 $work = (New-Item -ItemType Directory $work).FullName; $cfg = "$work\config.json"
 $script:failed = 0
-function Check($what, $ok) { if (-not $ok) { $script:failed++ }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
+function Check($what, $ok) { if (-not $ok) { $script:failed++; "      in front: $([Desk]::FrontClass())" }; "{0}  {1}" -f $(if ($ok) { "ok  " } else { "FAIL" }), $what }
 function To($x, $y) { [In]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 40 }
 function Btn($f) { [In]::mouse_event($f,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
 function Click { Btn 2; Btn 4 }
