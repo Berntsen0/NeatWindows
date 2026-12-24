@@ -92,6 +92,27 @@ public static class DesktopView
         return result;
     }
 
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT p);
+
+    // Same as Move, but in screen pixels.
+    public static bool MoveToScreen(string path, int x, int y)
+    {
+        POINT p = new POINT { x = x, y = y };
+        ScreenToClient(List(), ref p);
+        return Move(path, p.x, p.y);
+    }
+
+    // Top left corner of an icon in screen pixels.
+    public static bool FindOnScreen(string path, out POINT p)
+    {
+        p = new POINT();
+        Icon icon = Icons().Find(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (icon == null) return false;
+        p.x = icon.X;
+        p.y = icon.Y;
+        return ClientToScreen(List(), ref p);
+    }
+
     public static bool AutoArrange() { return View().GetAutoArrange() == 0; }
 
     public static bool Move(string path, int x, int y)

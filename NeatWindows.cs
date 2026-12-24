@@ -1,4 +1,4 @@
-// NeatWindows - rough proof of concept.
+// NeatWindows - proof of concept.
 // Hidden desktop "folders" that appear while/after you hold a hotkey.
 // Built with the C# 5 compiler that ships with Windows (see build.ps1).
 using System;
@@ -48,6 +48,7 @@ namespace NeatWindows
             Config c = File.Exists(path)
                 ? new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(path))
                 : CreateDefault();
+            if (c == null) throw new InvalidDataException("The file is empty.");
             if (c.hotkey == null || c.hotkey.Count == 0) c.hotkey = DefaultHotkey();
             if (c.visibleSeconds <= 0) c.visibleSeconds = 5;
             if (c.folders == null) c.folders = new List<Folder>();
@@ -69,6 +70,28 @@ namespace NeatWindows
         }
 
         public static string NewId() { return Guid.NewGuid().ToString("N").Substring(0, 12); }
+
+        // Key codes for the hotkey, or null if a name is not a usable key.
+        public static int[] KeyCodes(List<string> names)
+        {
+            var codes = new List<int>();
+            foreach (string name in names)
+            {
+                string n = (name ?? "").Trim();
+                switch (n.ToLowerInvariant())
+                {
+                    case "ctrl": case "control": n = "ControlKey"; break;
+                    case "shift": n = "ShiftKey"; break;
+                    case "alt": n = "Menu"; break;
+                    case "win": n = "LWin"; break;
+                }
+                if (n.Length == 1 && char.IsDigit(n[0])) n = "D" + n;
+                Forms.Keys key;
+                if (!Enum.TryParse(n, true, out key) || (int)key < 8 || (int)key > 254) return null;
+                codes.Add((int)key);
+            }
+            return codes.Count == 0 ? null : codes.ToArray();
+        }
 
         public static List<string> DefaultHotkey()
         {
@@ -122,31 +145,6 @@ namespace NeatWindows
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int index, int value);
-        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
-
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct SHFILEINFO
-        {
-            public IntPtr hIcon;
-            public int iIcon;
-            public uint dwAttributes;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
-        }
-
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        static extern IntPtr SHGetFileInfo(string path, uint attrs, ref SHFILEINFO info, int size, uint flags);
-
-        public static ImageSource IconFor(string path)
-        {
-            SHFILEINFO info = new SHFILEINFO();
-            SHGetFileInfo(path, 0, ref info, Marshal.SizeOf(info), 0x100 /* SHGFI_ICON, large */);
-            if (info.hIcon == IntPtr.Zero) return null;
-            BitmapSource img = Imaging.CreateBitmapSourceFromHIcon(info.hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            img.Freeze();
-            DestroyIcon(info.hIcon);
-            return img;
-        }
 
         // Keep our windows out of Alt-Tab.
         public static void HideFromAltTab(Window w)
@@ -175,18 +173,6 @@ namespace NeatWindows
             Native.HideFromAltTab(w);
         }
 
-        public static TextBlock Label(string text, double width)
-        {
-            return new TextBlock
-            {
-                Text = text,
-                Width = width,
-                Foreground = Brushes.White,
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-        }
-
         // Work area of the monitor that holds a point, in WPF units (SystemParameters.WorkArea is the primary only).
         public static Rect WorkAreaAt(Window w, Point p)
         {
@@ -210,7 +196,8 @@ namespace NeatWindows
     {
         public readonly Folder Folder;
         readonly Controller owner;
-        readonly UniformGrid preview = new UniformGrid { Rows = 2, Columns = 2, Margin = new Thickness(6) };
+        readonly UniformGrid preview = new UniformGrid { Rows = 3, Columns = 3, Margin = new Thickness(8) };
+        readonly TextBlock label;
         Point pressedAt;
         bool pressed;
 
@@ -244,7 +231,7 @@ namespace NeatWindows
                 Margin = new Thickness(0, 4, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Padding = new Thickness(6, 1, 6, 2),
-                Child = new TextBlock { Text = folder.name, Foreground = Brushes.White, MaxWidth = 74, TextTrimming = TextTrimming.CharacterEllipsis }
+                Child = label = new TextBlock { Text = folder.name, Foreground = Brushes.White, MaxWidth = 74, TextTrimming = TextTrimming.CharacterEllipsis }
             });
             Content = stack;
             RefreshPreview();
@@ -257,11 +244,20 @@ namespace NeatWindows
             ContextMenu = menu;
         }
 
+        // Pulls the tile back if its monitor is gone.
+        public void KeepOnScreen()
+        {
+            Rect area = Ui.WorkAreaAt(this, new Point(Left + Width / 2, Top + Height / 2));
+            Left = Math.Max(area.Left, Math.Min(Left, area.Right - Width));
+            Top = Math.Max(area.Top, Math.Min(Top, area.Bottom - Height));
+        }
+
         public void RefreshPreview()
         {
+            label.Text = Folder.name;
             preview.Children.Clear();
-            foreach (string app in Folder.apps.Take(4))
-                preview.Children.Add(new Image { Source = Native.IconFor(app), Margin = new Thickness(3) });
+            foreach (string app in Folder.apps.Take(9))
+                preview.Children.Add(new Image { Source = Icons.Get(app, 32), Margin = new Thickness(2) });
         }
 
         // Click opens the folder; click-and-drag moves the tile.
@@ -274,7 +270,7 @@ namespace NeatWindows
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (!pressed) return;
+            if (!pressed || e.LeftButton != MouseButtonState.Pressed) return;
             Point p = e.GetPosition(this);
             if (Math.Abs(p.X - pressedAt.X) < 5 && Math.Abs(p.Y - pressedAt.Y) < 5) return;
             pressed = false;
@@ -290,7 +286,13 @@ namespace NeatWindows
             if (!pressed) return;
             pressed = false;
             ReleaseMouseCapture();
-            owner.Open(this);
+            Point middle = PointToScreen(new Point(Width / 2, 40));
+            owner.OpenView(Folder, new System.Drawing.Point((int)middle.X, (int)middle.Y));
+        }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            pressed = false;
         }
 
         protected override void OnDragOver(DragEventArgs e)
@@ -310,81 +312,6 @@ namespace NeatWindows
             e.Effects = e.AllowedEffects & (DragDropEffects.Link | DragDropEffects.Copy);
             e.Handled = true;
             owner.AddApps(Folder, files);
-        }
-    }
-
-    // The expanded view: every app in one folder.
-    class FolderView : Window
-    {
-        bool closing;
-
-        public FolderView(Folder folder, Controller owner)
-        {
-            Ui.Setup(this);
-            SizeToContent = SizeToContent.WidthAndHeight;
-
-            WrapPanel grid = new WrapPanel { MaxWidth = 4 * 96 };
-            foreach (string path in folder.apps)
-            {
-                string app = path;
-                Button b = AppButton(Path.GetFileNameWithoutExtension(app), new Image { Source = Native.IconFor(app), Width = 40, Height = 40 });
-                b.ToolTip = app;
-                b.Click += delegate { Dismiss(); owner.Launch(app); };
-                ContextMenu menu = new ContextMenu();
-                menu.Items.Add(Ui.Item("Remove from folder", () => { Dismiss(); owner.RemoveApp(folder, app); }));
-                b.ContextMenu = menu;
-                grid.Children.Add(b);
-            }
-            Button add = AppButton("Add app", new TextBlock { Text = "+", FontSize = 30, Height = 40, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center });
-            add.Click += delegate { Dismiss(); owner.PickApp(folder); };
-            grid.Children.Add(add);
-
-            StackPanel stack = new StackPanel();
-            TextBlock title = new TextBlock { Text = folder.name, Foreground = Brushes.White, FontSize = 18, Margin = new Thickness(8, 0, 0, 8) };
-            title.ContextMenu = new ContextMenu();
-            title.ContextMenu.Items.Add(Ui.Item("Remove folder", () => { Dismiss(); owner.RemoveFolder(folder); }));
-            stack.Children.Add(title);
-            stack.Children.Add(grid);
-            Content = new Border
-            {
-                Background = Ui.Panel,
-                BorderBrush = Ui.Edge,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(18),
-                Padding = new Thickness(14),
-                Child = stack
-            };
-
-            Deactivated += delegate { Dismiss(); };
-            KeyDown += (s, e) => { if (e.Key == Key.Escape) Dismiss(); };
-            Closing += delegate { closing = true; };
-        }
-
-        public void Dismiss()
-        {
-            if (!closing) Close();
-        }
-
-        static Button AppButton(string text, UIElement icon)
-        {
-            StackPanel content = new StackPanel();
-            content.Children.Add(icon);
-            TextBlock label = Ui.Label(text, 80);
-            label.Margin = new Thickness(0, 6, 0, 0);
-            content.Children.Add(label);
-
-            // Flat button with a hover highlight instead of the default grey chrome.
-            FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border), "bg");
-            border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
-            border.SetValue(Border.PaddingProperty, new Thickness(6, 8, 6, 8));
-            border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
-            ControlTemplate template = new ControlTemplate(typeof(Button)) { VisualTree = border };
-            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, Ui.Edge, "bg"));
-            template.Triggers.Add(hover);
-
-            return new Button { Content = content, Template = template, Margin = new Thickness(2) };
         }
     }
 
@@ -428,11 +355,11 @@ namespace NeatWindows
                         if (config.ids.TryGetValue(h, out id)) next.ids[h] = id;
                     }
             config = next;
-            try { keys = config.hotkey.Select(k => (int)(Forms.Keys)Enum.Parse(typeof(Forms.Keys), k, true)).ToArray(); }
-            catch (ArgumentException)
+            keys = Config.KeyCodes(config.hotkey);
+            if (keys == null)
             {
                 Tell("The hotkey in config.json is not valid. Using Ctrl+Shift+Space.");
-                keys = Config.DefaultHotkey().Select(k => (int)(Forms.Keys)Enum.Parse(typeof(Forms.Keys), k)).ToArray();
+                keys = Config.KeyCodes(Config.DefaultHotkey());
             }
             string text = "NeatWindows - hold " + string.Join("+", config.hotkey.ToArray());
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
@@ -441,6 +368,8 @@ namespace NeatWindows
             if (config.realIcons) foreach (Folder f in config.folders) Shortcuts.Write(f, false);
             else foreach (Folder f in config.folders) tiles.Add(new Tile(f, this));
             Shortcuts.Clean(config);
+            // Only for the normal config, so test copies leave the menu alone.
+            if (Path.GetDirectoryName(configPath) + "\\" == AppDomain.CurrentDomain.BaseDirectory) Shortcuts.WriteSendTo(config.realIcons);
             Save();
         }
 
@@ -506,7 +435,7 @@ namespace NeatWindows
             if (!visible) return;
             // The countdown does not run while the folders are being used.
             bool inUse = view != null || dialogOpen
-                || (config.realIcons && (Native.GetAsyncKeyState(1) & 0x8000) != 0)   // dragging
+                || (config.realIcons && ((Native.GetAsyncKeyState(1) | Native.GetAsyncKeyState(2)) & 0x8000) != 0)   // dragging
                 || tiles.Any(t => t.IsMouseOver || (t.ContextMenu != null && t.ContextMenu.IsOpen));
             if (inUse) KeepAlive();
             else if (now >= hideAt) HideAll();
@@ -539,7 +468,7 @@ namespace NeatWindows
             if (visible) return;
             visible = true;
             if (DesktopFiles.Reconcile(config)) Save();
-            foreach (Tile t in tiles) t.Show();
+            foreach (Tile t in tiles) { t.Show(); t.KeepOnScreen(); }
             SetShortcutsVisible(true);
         }
 
@@ -567,28 +496,24 @@ namespace NeatWindows
         {
             if (message.Length == 1 && message[0] == "--restore") { RestoreAll(); return; }
             if (message.Length == 1 && message[0] == "--exit") { Application.Current.Shutdown(); return; }
+            if (view == null && !dialogOpen) ReloadIfEdited();
+            if (message.Length > 1 && message[0] == "--new") { NewFolderFrom(message.Skip(1).ToList()); return; }
             if (message.Length < 2 || message[0] != "--folder") return;
             Folder folder = config.folders.FirstOrDefault(f => f.id == message[1])
                 ?? config.folders.FirstOrDefault(f => f.name == message[1]);
             if (folder == null) return;
             if (message.Length > 2) { AddApps(folder, message.Skip(2)); Reveal(); return; }
-            if (view != null) view.Dismiss();
+            OpenView(folder, Forms.Cursor.Position);
+        }
+
+        // Opens a folder, zooming out of the point where its icon is (in screen pixels).
+        public void OpenView(Folder folder, System.Drawing.Point from)
+        {
+            if (view != null) view.Close();
             if (DesktopFiles.Reconcile(config)) Save();
-            FolderView v = new FolderView(folder, this);
+            FolderView v = new FolderView(folder, this, from);
             v.Closed += delegate { if (view == v) view = null; KeepAlive(); };
             view = v;
-            var cursor = Forms.Cursor.Position;
-            v.Left = cursor.X;
-            v.Top = cursor.Y;
-            v.Loaded += delegate
-            {
-                // Cursor position is in pixels; WPF wants device-independent units.
-                Matrix m = PresentationSource.FromVisual(v).CompositionTarget.TransformFromDevice;
-                Point p = m.Transform(new Point(cursor.X, cursor.Y));
-                Rect area = Ui.WorkAreaAt(v, p);
-                v.Left = Math.Max(area.Left, Math.Min(p.X, area.Right - v.ActualWidth));
-                v.Top = Math.Max(area.Top, Math.Min(p.Y, area.Bottom - v.ActualHeight));
-            };
             v.Show();
             v.Activate();
         }
@@ -599,6 +524,20 @@ namespace NeatWindows
             Save();
             if (missing.Count > 0)
                 Tell("Not found, so possibly still hidden: " + string.Join(", ", missing.Select(m => Path.GetFileName(m)).ToArray()));
+        }
+
+        public void Rename(Folder folder, string name)
+        {
+            folder.name = name;
+            Changed(folder);
+            Save();
+        }
+
+        public void Reorder(Folder folder, List<string> apps)
+        {
+            folder.apps = apps;
+            Changed(folder);
+            Save();
         }
 
         void Changed(Folder folder)
@@ -616,30 +555,11 @@ namespace NeatWindows
             configWritten = File.GetLastWriteTimeUtc(configPath);
         }
 
-        public void Open(Tile tile)
-        {
-            if (view != null) view.Dismiss();
-            FolderView v = new FolderView(tile.Folder, this);
-            v.Closed += delegate { if (view == v) view = null; KeepAlive(); };
-            view = v;
-            // Place beside the tile, then pull back inside the work area.
-            v.Left = tile.Left + tile.Width;
-            v.Top = tile.Top;
-            v.Loaded += delegate
-            {
-                Rect area = Ui.WorkAreaAt(v, new Point(tile.Left + tile.Width / 2, tile.Top + tile.Height / 2));
-                if (v.Left + v.ActualWidth > area.Right) v.Left = Math.Max(area.Left, tile.Left - v.ActualWidth);
-                if (v.Top + v.ActualHeight > area.Bottom) v.Top = Math.Max(area.Top, area.Bottom - v.ActualHeight);
-            };
-            v.Show();
-            v.Activate();
-        }
-
         public void Launch(string app)
         {
             try
             {
-                Process.Start(new ProcessStartInfo(app) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(app) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(app) });
                 HideAll();
             }
             catch (Exception ex)
@@ -660,9 +580,13 @@ namespace NeatWindows
                 Multiselect = true,
                 DereferenceLinks = false
             };
-            if (dialog.ShowDialog() == true) AddApps(folder, dialog.FileNames);
-            dialogOpen = false;
+            bool picked;
+            try { picked = dialog.ShowDialog() == true; }
+            finally { dialogOpen = false; }
             KeepAlive();
+            if (!config.folders.Contains(folder)) return;   // removed in the meantime
+            if (picked) AddApps(folder, dialog.FileNames);
+            OpenView(folder, Forms.Cursor.Position);
         }
 
         public void AddApps(Folder folder, IEnumerable<string> paths)
@@ -681,12 +605,48 @@ namespace NeatWindows
             Changed(folder);
         }
 
-        public void RemoveApp(Folder folder, string app)
+        // dropPx: where on the screen it was dropped, if it was dragged out.
+        public void RemoveApp(Folder folder, string app, System.Drawing.Point? dropPx)
         {
             folder.apps.Remove(app);
             Unfile(app);
             Save();
             Changed(folder);
+            if (dropPx != null && DesktopFiles.OnDesktop(app)) PlaceWhenShown(app, dropPx.Value);
+        }
+
+        // Explorer needs a moment before a new or unhidden icon can be moved.
+        void PlaceWhenShown(string path, System.Drawing.Point px)
+        {
+            int tries = 0;
+            var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            wait.Tick += delegate
+            {
+                bool done = false;
+                try { done = DesktopView.MoveToScreen(path, px.X - 24, px.Y - 24); }
+                catch (Exception) { }   // Explorer is restarting or busy
+                if (done || ++tries > 40) wait.Stop();
+            };
+            wait.Start();
+        }
+
+        // Makes a folder from files, in the place of the first one if that is on the desktop.
+        void NewFolderFrom(List<string> files)
+        {
+            files = files.Where(p => DesktopFiles.Exists(p) && !Shortcuts.IsFolder(p)).ToList();
+            if (files.Count == 0) return;
+            System.Drawing.Point? at = null;
+            try
+            {
+                DesktopView.POINT p;
+                if (DesktopView.FindOnScreen(files[0], out p)) at = new System.Drawing.Point(p.x + 24, p.y + 24);
+            }
+            catch (Exception) { }
+            Folder folder = Add(Naming.Suggest(files));
+            AddApps(folder, files);
+            Reveal();
+            if (at != null && folder.shortcut != null) PlaceWhenShown(folder.shortcut, at.Value);
+            OpenView(folder, at ?? Forms.Cursor.Position);
         }
 
         // Show the desktop icon again once no folder holds it.
@@ -700,7 +660,14 @@ namespace NeatWindows
         {
             int n = 1;
             while (config.folders.Any(f => f.name == "Folder " + n)) n++;
-            Folder folder = new Folder { id = Config.NewId(), name = "Folder " + n, x = 80 + 120 * (config.folders.Count % 8), y = 200, apps = new List<string>() };
+            Folder folder = Add("Folder " + n);
+            Reveal();
+            OpenView(folder, Forms.Cursor.Position);
+        }
+
+        Folder Add(string name)
+        {
+            Folder folder = new Folder { id = Config.NewId(), name = name, x = 80 + 120 * (config.folders.Count % 8), y = 200, apps = new List<string>() };
             config.folders.Add(folder);
             Save();
             if (config.realIcons) { Shortcuts.Write(folder, visible); Save(); }
@@ -710,7 +677,7 @@ namespace NeatWindows
                 tiles.Add(tile);
                 if (visible) tile.Show();
             }
-            Reveal();
+            return folder;
         }
 
         public void RemoveFolder(Folder folder)
@@ -732,7 +699,7 @@ namespace NeatWindows
     {
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
-        // NeatWindows.exe [config.json] [--folder NAME [files...]] [--restore] [--exit]
+        // NeatWindows.exe [config.json] [--folder ID [files...]] [--new files...] [--restore] [--exit]
         [STAThread]
         static void Main(string[] args)
         {
@@ -742,7 +709,10 @@ namespace NeatWindows
             string[] message = args.SkipWhile(a => !a.StartsWith("--")).ToArray();
 
             // One running copy per config file.
-            string id = "NeatWindows." + path.ToLowerInvariant().Replace('\\', '_').Replace(':', '_');
+            string id;
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+                id = "NeatWindows." + Process.GetCurrentProcess().SessionId + "."
+                    + BitConverter.ToString(md5.ComputeHash(Encoding.UTF8.GetBytes(path.ToLowerInvariant()))).Replace("-", "");
             bool first;
             using (new Mutex(true, id, out first))
             {
@@ -754,9 +724,13 @@ namespace NeatWindows
                 if (message.Length == 1 && message[0] == "--exit") return;
                 if (message.Length == 1 && message[0] == "--restore")
                 {
-                    Config c = Config.Load(path);
-                    DesktopFiles.RestoreAll(c);
-                    c.Save(path);
+                    try
+                    {
+                        Config c = Config.Load(path);
+                        DesktopFiles.RestoreAll(c);
+                        c.Save(path);
+                    }
+                    catch (Exception ex) { MessageBox.Show("Could not restore with " + path + "\n" + ex.Message, "NeatWindows"); }
                     return;
                 }
                 Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -813,6 +787,7 @@ namespace NeatWindows
                         }
                     }
                     catch (IOException) { Thread.Sleep(100); }
+                    catch (UnauthorizedAccessException) { Thread.Sleep(1000); }
                 }
             });
             thread.IsBackground = true;

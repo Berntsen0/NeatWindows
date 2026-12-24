@@ -5,6 +5,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
@@ -14,7 +16,7 @@ namespace NeatWindows
 {
     static class Shortcuts
     {
-        const string Marker = "NeatWindows folder";
+        const string Marker = "NeatWindows folder", SendToMarker = "NeatWindows new folder";
         public static string ConfigPath;   // set once at start-up
 
         static string IconDir { get { return Path.Combine(Path.GetDirectoryName(ConfigPath), "icons"); } }
@@ -37,46 +39,102 @@ namespace NeatWindows
             return path;
         }
 
-        static T WithLink<T>(string path, Func<dynamic, T> use)
+        class Link { public string Target, Arguments, Description, Icon; }
+
+        [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellLinkW
         {
-            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            object link = null;
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int size, IntPtr data, uint flags);
+            void GetIDList(out IntPtr pidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder text, int size);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int size);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int size);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short key);
+            void SetHotkey(short key);
+            void GetShowCmd(out int show);
+            void SetShowCmd(int show);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int size, out int index);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+            void Resolve(IntPtr window, uint flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+        }
+
+        static object NewLink()
+        {
+            return Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+        }
+
+        // Description and arguments of a shortcut, or null if it cannot be read.
+        static Link Read(string path)
+        {
+            if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return null;
+            object o = NewLink();
             try
             {
-                link = ((dynamic)shell).CreateShortcut(path);
-                return use(link);
+                ((IPersistFile)o).Load(path, 0);
+                var description = new StringBuilder(1024);
+                var arguments = new StringBuilder(4096);
+                ((IShellLinkW)o).GetDescription(description, description.Capacity);
+                ((IShellLinkW)o).GetArguments(arguments, arguments.Capacity);
+                return new Link { Description = description.ToString(), Arguments = arguments.ToString() };
             }
-            finally
+            catch (COMException) { return null; }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (ArgumentException) { return null; }
+            finally { Marshal.FinalReleaseComObject(o); }
+        }
+
+        static void Save(string path, Link link)
+        {
+            object o = NewLink();
+            try
             {
-                if (link != null) Marshal.FinalReleaseComObject(link);
-                Marshal.FinalReleaseComObject(shell);
+                var l = (IShellLinkW)o;
+                l.SetPath(link.Target);
+                l.SetArguments(link.Arguments);
+                l.SetDescription(link.Description);
+                l.SetIconLocation(link.Icon, 0);
+                ((IPersistFile)o).Save(path, true);
             }
+            finally { Marshal.FinalReleaseComObject(o); }
         }
 
         // The folder ID (or, from older versions, name) that a shortcut opens. Null if it is
         // not one of ours, or belongs to a NeatWindows with another config file.
         static string KeyOf(string path)
         {
-            if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return null;
-            try
-            {
-                return WithLink<string>(path, link =>
-                {
-                    string description = link.Description, arguments = link.Arguments;
-                    string start = "\"" + ConfigPath + "\" --folder \"";
-                    if (description != Marker || !arguments.StartsWith(start, StringComparison.OrdinalIgnoreCase)) return null;
-                    return arguments.Substring(start.Length).TrimEnd('"');
-                });
-            }
-            catch (COMException) { return null; }
+            Link link = Read(path);
+            string start = "\"" + ConfigPath + "\" --folder \"";
+            if (link == null || link.Description != Marker || !link.Arguments.StartsWith(start, StringComparison.OrdinalIgnoreCase)) return null;
+            return link.Arguments.Substring(start.Length).TrimEnd('"');
         }
 
         // Any NeatWindows folder, also one of another config: never put inside a folder.
         public static bool IsFolder(string path)
         {
-            if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return false;
-            try { return WithLink<bool>(path, link => (string)link.Description == Marker); }
-            catch (COMException) { return false; }
+            Link link = Read(path);
+            return link != null && link.Description == Marker;
+        }
+
+        // "Send to > New NeatWindows folder" in Explorer's right-click menu. Explorer cannot make a
+        // folder when one icon is dropped on another, so this is how selected icons become one.
+        public static void WriteSendTo(bool on)
+        {
+            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "New NeatWindows folder.lnk");
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            if (File.Exists(path))
+            {
+                Link old = Read(path);
+                if (old == null || old.Description != SendToMarker) return;   // not ours
+            }
+            if (on) Save(path, new Link { Target = exe, Arguments = "\"" + ConfigPath + "\" --new", Description = SendToMarker, Icon = exe });
+            else if (File.Exists(path)) File.Delete(path);
         }
 
         static bool Opens(string key, Folder f) { return key != null && (key == f.id || key == f.name); }
@@ -104,15 +162,12 @@ namespace NeatWindows
             }
             f.shortcut = path;
             if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
-            string icon = IconFile(f);
-            WithLink<object>(path, link =>
+            Save(path, new Link
             {
-                link.TargetPath = Process.GetCurrentProcess().MainModule.FileName;
-                link.Arguments = "\"" + ConfigPath + "\" --folder \"" + f.id + "\"";
-                link.Description = Marker;
-                link.IconLocation = icon + ",0";
-                link.Save();
-                return null;
+                Target = Process.GetCurrentProcess().MainModule.FileName,
+                Arguments = "\"" + ConfigPath + "\" --folder \"" + f.id + "\"",
+                Description = Marker,
+                Icon = IconFile(f)
             });
             if (!show) File.SetAttributes(path, FileAttributes.Hidden);
             DesktopFiles.Refresh(path);
@@ -159,11 +214,11 @@ namespace NeatWindows
         static string IconName(Folder f)
         {
             uint hash = 2166136261;
-            foreach (char ch in f.id + "|" + string.Join("|", f.apps.ToArray())) hash = unchecked((hash ^ ch) * 16777619);
+            foreach (char ch in "v2|" + f.id + "|" + string.Join("|", f.apps.ToArray())) hash = unchecked((hash ^ ch) * 16777619);
             return hash.ToString("x8") + ".ico";
         }
 
-        // Draws the first four app icons into an .ico file (a PNG inside an icon header).
+        // Draws the first nine app icons into an .ico file (a PNG inside an icon header).
         static string IconFile(Folder f)
         {
             string file = Path.Combine(IconDir, IconName(f));
@@ -172,10 +227,9 @@ namespace NeatWindows
             {
                 dc.DrawRoundedRectangle(Ui.Panel, new Pen(Ui.Edge, 3), new Rect(8, 8, 240, 240), 48, 48);
                 int i = 0;
-                foreach (string app in f.apps.Take(4))
+                foreach (string app in f.apps.Take(9))
                 {
-                    ImageSource img = Native.IconFor(app);
-                    if (img != null) dc.DrawImage(img, new Rect(30 + (i % 2) * 104, 30 + (i / 2) * 104, 92, 92));
+                    dc.DrawImage(Icons.Get(app, 64), new Rect(33 + (i % 3) * 66, 33 + (i / 3) * 66, 58, 58));
                     i++;
                 }
             }

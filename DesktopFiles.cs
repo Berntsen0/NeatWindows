@@ -12,14 +12,6 @@ namespace NeatWindows
     // Finds a file again after it was moved or renamed, through its NTFS file ID.
     static class FileIds
     {
-        [StructLayout(LayoutKind.Sequential)]
-        struct FileInfo
-        {
-            public uint Attributes;
-            public long Created, Accessed, Written;   // FILETIMEs; only their size matters here
-            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
-        }
-
         [StructLayout(LayoutKind.Explicit, Size = 24)]
         struct FileIdDescriptor
         {
@@ -107,6 +99,7 @@ namespace NeatWindows
             string dir;
             try { dir = Path.GetDirectoryName(path); }
             catch (ArgumentException) { return false; }
+            catch (PathTooLongException) { return false; }
             return Same(dir, UserDesktop) || Same(dir, PublicDesktop);
         }
 

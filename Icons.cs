@@ -36,6 +36,7 @@ namespace NeatWindows
             try
             {
                 if (path == null) path = "";
+                if (path.StartsWith(@"\\")) return Placeholder(path, pixels);   // an unreachable server would freeze the UI
                 pixels = Math.Max(8, Math.Min(256, pixels));
                 Dictionary<int, Entry> sizes;
                 if (!cache.TryGetValue(path, out sizes)) cache[path] = sizes = new Dictionary<int, Entry>();

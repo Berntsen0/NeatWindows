@@ -492,7 +492,7 @@ namespace NeatWindows
             Cell clicked = pressed;
             bool wasSwiping = swiping, wasOutside = outside, wasDragging = dragging;
             Point p = e.GetPosition(this);
-            if (wasDragging) Drop(p);
+            if (wasDragging) DropAt(p);
             pressed = null;
             swiping = outside = false;
             ReleaseMouseCapture();
@@ -598,7 +598,7 @@ namespace NeatWindows
             c.Lift(false, motion);
         }
 
-        void Drop(Point p)
+        void DropAt(Point p)
         {
             Cell c = dragged;
             bool inside = InPanel(p);
