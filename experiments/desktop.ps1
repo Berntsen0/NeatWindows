@@ -16,7 +16,8 @@ public static class Desk {
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   // Clicks the desktop, only if nothing covers it there.
   public static bool Click(int x, int y) {
-    if (Class(WindowFromPoint(new PT { x = x, y = y })) != "SysListView32") return false;
+    string under = Class(WindowFromPoint(new PT { x = x, y = y }));
+    if (under != "SysListView32" && under != "SHELLDLL_DefView") return false;   // the second: icons turned off
     SetCursorPos(x, y); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); return true; }
 }
 "@

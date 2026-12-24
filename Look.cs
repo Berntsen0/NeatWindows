@@ -86,6 +86,7 @@ namespace NeatWindows
             Line = Frozen(Alpha(ink, (byte)(Dark ? 44 : 36)));
             Text = Frozen(Dark ? Color.FromRgb(240, 241, 243) : Color.FromRgb(28, 30, 35));
             Faint = Frozen(Dark ? Color.FromRgb(168, 173, 182) : Color.FromRgb(92, 98, 108));
+            Menus.Apply();
         }
 
         public static Color AccentOf(Folder f) { return Parse(f == null ? null : f.color) ?? Parse(Look.accent).Value; }
