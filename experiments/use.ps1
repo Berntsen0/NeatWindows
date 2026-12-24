@@ -105,8 +105,8 @@ try {
   Reveal; Click $tile; Start-Sleep -Milliseconds 700
   Check 'one click on a folder does not open it' { -not (IsOpen) }
   Drag $tile @(($tile[0] + 200), ($tile[1] + 60))
-  Check 'dragging a folder moves it' { [math]::Abs((Config).folders[0].x - 900) -lt 25 -and [math]::Abs((Config).folders[0].y - 560) -lt 25 }
-  $tile = @(($tile[0] + 200), ($tile[1] + 60)); Double $tile
+  Check 'dragging a folder moves it, onto the grid' { (Config).folders[0].x -eq 864 -and (Config).folders[0].y -eq 615 }
+  $tile = @([int]((Config).folders[0].x + 46), [int]((Config).folders[0].y + 42)); Double $tile
   Check 'double-click opens it' { IsOpen }; Start-Sleep -Milliseconds 700
   $r = Get-PanelRect
   Check "sized for a PC: $($r.R - $r.L) x $($r.B - $r.T)" { ($r.R - $r.L) -lt $s.Width * 0.6 -and ($r.B - $r.T) -lt $s.Height * 0.65 -and ($r.R - $r.L) -gt ($r.B - $r.T) }

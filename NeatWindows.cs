@@ -220,6 +220,7 @@ namespace NeatWindows
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(10) };
         readonly Stopwatch clock = Stopwatch.StartNew();
         Forms.NotifyIcon tray, panelIcon;
+        readonly MouseWatch mouse;
         QuickPanel panel;
         long nextTaskbar;
         FolderView view;
@@ -235,6 +236,7 @@ namespace NeatWindows
             this.configPath = configPath;
             Shortcuts.ConfigPath = configPath;
             CreateTray();
+            mouse = new MouseWatch(ShowDesktopMenu, Pressed);
             bool isNew = !File.Exists(configPath);
             Config first = Config.Load(configPath);
             if (!isNew) BackUp();
@@ -526,6 +528,7 @@ namespace NeatWindows
         {
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemLookChanged;
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= ScreensChanged;
+            mouse.Dispose();
             if (saveTimer.IsEnabled) Save();
             // While NeatWindows runs its shortcuts are hidden. Show them now, as a way back in.
             if (config.realIcons)
@@ -575,7 +578,16 @@ namespace NeatWindows
                 ReloadIfEdited();
             }
 
-            if (!visible) return;
+            if (desktopMenu != null && desktopMenu.IsOpen
+                && ((Native.GetAsyncKeyState(0x1B) & 0x8000) != 0
+                    // Another program came forward. The desktop itself taking the focus back does not count.
+                    || (GetForegroundWindow() != menuFront && !DesktopLayer.Focused))) CloseDesktopMenu();
+
+            if (!visible) { EndBand(); return; }
+            WatchBand();
+            // Another program took over: nothing stays selected.
+            if (desktopMenu == null && !DesktopLayer.Focused)
+                foreach (Tile t in tiles.Where(t => t.Selected)) t.Select(false);
             // The countdown does not run while the folders are being used.
             bool inUse = view != null || dialogOpen || settings != null
                 || ((Native.GetAsyncKeyState(1) | Native.GetAsyncKeyState(2)) & 0x8000) != 0   // dragging
@@ -649,6 +661,173 @@ namespace NeatWindows
         public void SelectTile(Tile chosen)
         {
             foreach (Tile t in tiles) t.Select(t == chosen);
+        }
+
+        // ---- Moving folders on the grid ------------------------------------------------
+
+        readonly Dictionary<Tile, Point> dragged = new Dictionary<Tile, Point>();   // where each started
+
+        public void StartDrag()
+        {
+            dragged.Clear();
+            foreach (Tile t in tiles.Where(t => t.Selected)) dragged[t] = new Point(t.Left, t.Top);
+        }
+
+        static Rect AreaFor(Tile t, Point at)
+        {
+            return Ui.WorkAreaAt(t, new Point(at.X + t.Width / 2, at.Y + t.Height / 2));
+        }
+
+        public void Drag(Vector by)
+        {
+            foreach (var d in dragged)
+            {
+                Point to = d.Value + by;
+                Point cell = DeskGrid.Snap(to, new Size(d.Key.Width, d.Key.Height), AreaFor(d.Key, to));
+                d.Key.Left = cell.X;
+                d.Key.Top = cell.Y;
+            }
+        }
+
+        // Puts each moved folder in a cell of its own, and remembers the places.
+        public void EndDrag()
+        {
+            var placed = tiles.Where(t => !dragged.ContainsKey(t)).Select(t => new Rect(t.Left, t.Top, t.Width, t.Height)).ToList();
+            foreach (Tile t in dragged.Keys)
+            {
+                var at = new Point(t.Left, t.Top);
+                Point cell = DeskGrid.Free(at, new Size(t.Width, t.Height), AreaFor(t, at), r =>
+                {
+                    r.Inflate(-1, -1);   // neighbours may touch
+                    return placed.Any(p => p.IntersectsWith(r));
+                });
+                t.Left = t.Folder.x = cell.X;
+                t.Top = t.Folder.y = cell.Y;
+                placed.Add(new Rect(cell.X, cell.Y, t.Width, t.Height));
+            }
+            dragged.Clear();
+            Save();
+        }
+
+        // ---- Selecting by dragging over the desktop ------------------------------------
+
+        bool mouseWas;
+        System.Drawing.Point? band;      // where the drag over the bare desktop began
+        HashSet<Tile> before;            // what Ctrl keeps selected
+
+        Band rectangle;                  // ours, when Explorer draws none
+
+        // Selects the folders covered by a drag that began on the bare desktop.
+        void WatchBand()
+        {
+            bool down = (Native.GetAsyncKeyState(Forms.SystemInformation.MouseButtonsSwapped ? 2 : 1) & 0x8000) != 0;
+            bool began = down && !mouseWas;
+            mouseWas = down;
+            if (!down) { EndBand(); return; }
+            System.Drawing.Point now = Forms.Cursor.Position;
+            if (began && DesktopHit.Blank(now.X, now.Y))
+            {
+                band = now;
+                bool ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0;
+                before = new HashSet<Tile>(tiles.Where(t => ctrl && t.Selected));
+                foreach (Tile t in tiles) t.Select(before.Contains(t));
+            }
+            if (band == null) return;
+            // The press on the desktop can have put it in front of the folders.
+            foreach (Tile t in tiles.Where(t => t.IsVisible)) DesktopLayer.Place(t);
+            var from = band.Value;
+            if (Math.Abs(now.X - from.X) < 4 && Math.Abs(now.Y - from.Y) < 4) return;
+            var area = new Rect(new Point(from.X, from.Y), new Point(now.X, now.Y));
+            if (rectangle == null && Band.Needed) rectangle = new Band();
+            if (rectangle != null) rectangle.Cover(area);
+            foreach (Tile t in tiles.Where(t => t.IsVisible))
+                t.Select(before.Contains(t) || area.IntersectsWith(new Rect(t.PointToScreen(new Point(0, 0)), t.PointToScreen(new Point(t.ActualWidth, t.ActualHeight)))));
+        }
+
+        void EndBand()
+        {
+            band = null;
+            if (rectangle != null) rectangle.Close();
+            rectangle = null;
+        }
+
+        // ---- Our menu on the bare desktop ----------------------------------------------
+
+        ContextMenu desktopMenu;
+        IntPtr menuFront;                // the window in front while the menu is open
+
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
+        static MenuItem Entry(string glyph, string header, Action action)
+        {
+            MenuItem item = Ui.Item(header, action);
+            item.Icon = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15 };
+            return item;
+        }
+
+        void ShowDesktopMenu(int x, int y)
+        {
+            CloseDesktopMenu();
+            var at = new System.Drawing.Point(x, y);
+            // StaysOpen: WPF would close it at once when a folder had the focus, so we close it ourselves.
+            var menu = new ContextMenu { Placement = PlacementMode.AbsolutePoint, StaysOpen = true };
+            menu.Items.Add(Entry("\uE8F4", "New NeatWindows folder", () => NewFolder(at)));
+            // With the desktop icons turned off, a new Windows folder could not be seen.
+            if (!Band.Needed) menu.Items.Add(Entry("\uE8B7", "New folder", () => NewDirectory(at)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Entry("\uE7F4", "Display settings", () => Start("ms-settings:display")));
+            menu.Items.Add(Entry("\uE771", "Personalise", () => Start("ms-settings:personalization")));
+            menu.Items.Add(Entry("\uE713", "NeatWindows settings", () => OpenSettings(null)));
+            menu.Items.Add(new Separator());
+            MenuItem more = Entry("\uE712", "More options", () => Later(() => MouseWatch.WindowsMenu(x, y)));
+            more.InputGestureText = "Shift+right-click";
+            menu.Items.Add(more);
+
+            double scale;
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
+            menu.HorizontalOffset = x / scale;
+            menu.VerticalOffset = y / scale;
+            menu.Opened += delegate
+            {
+                menuFront = GetForegroundWindow();
+            };
+            menu.Closed += delegate { if (desktopMenu == menu) desktopMenu = null; };
+            desktopMenu = menu;
+            menu.IsOpen = true;
+        }
+
+        void CloseDesktopMenu()
+        {
+            if (desktopMenu != null) desktopMenu.IsOpen = false;
+            desktopMenu = null;
+        }
+
+        // A button went down somewhere: outside the menu, that closes it.
+        void Pressed(int x, int y)
+        {
+            ContextMenu menu = desktopMenu;
+            if (menu == null || PresentationSource.FromVisual(menu) == null) return;
+            if (!new Rect(menu.RenderSize).Contains(menu.PointFromScreen(new Point(x, y)))) CloseDesktopMenu();
+        }
+
+        void Start(string what)
+        {
+            try { Process.Start(what); }
+            catch (Exception ex) { Tell("Not opened: " + ex.Message); }
+        }
+
+        void NewDirectory(System.Drawing.Point at)
+        {
+            try
+            {
+                string path = Path.Combine(DesktopFiles.UserDesktop, "New folder");
+                for (int n = 2; Directory.Exists(path) || File.Exists(path); n++)
+                    path = Path.Combine(DesktopFiles.UserDesktop, "New folder (" + n + ")");
+                Directory.CreateDirectory(path);
+                PlaceWhenShown(path, at);
+            }
+            catch (IOException ex) { Tell("No folder made: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { Tell("No folder made: " + ex.Message); }
         }
 
         // A message from a second copy, started by a folder shortcut or with --restore.
@@ -945,10 +1124,11 @@ namespace NeatWindows
             });
         }
 
-        public void NewFolder()
+        public void NewFolder() { NewFolder(Forms.Cursor.Position); }
+
+        void NewFolder(System.Drawing.Point at)
         {
-            // Where the mouse is, unless that is on the taskbar or on top of another folder.
-            var at = Forms.Cursor.Position;
+            // At that place, unless it is on the taskbar or on top of another folder.
             Folder folder = Forms.Screen.FromPoint(at).WorkingArea.Contains(at) && !FolderNear(at, Theme.Look.tileSize)
                 ? Add(FreeName(), at) : AddFolder();
             Reveal();

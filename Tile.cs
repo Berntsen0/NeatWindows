@@ -211,8 +211,10 @@ namespace NeatWindows
         ScaleTransform flap;   // the front of the folder style, or null
         bool selected, hovered, dropping;
         int fades;             // counts fades, so that an old one cannot hide the tile
-        Point pressedAt;
-        bool pressed;
+        Point pressedAt;       // on the screen, because the window moves under the mouse
+        bool pressed, dragging;
+
+        public bool Selected { get { return selected; } }
 
         // Where the middle of the picture is, from the window's top left.
         public static Point PictureMiddle(Look look)
@@ -402,7 +404,14 @@ namespace NeatWindows
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
-            owner.SelectTile(this);
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (ctrl && e.ClickCount == 1)
+            {
+                Select(!selected);
+                if (!selected) return;
+            }
+            // Pressing one of a selected group keeps the group, so that it can be dragged.
+            else if (!selected) owner.SelectTile(this);
             if (e.ClickCount == 2)
             {
                 pressed = false;
@@ -410,49 +419,60 @@ namespace NeatWindows
                 return;
             }
             pressed = true;
-            pressedAt = e.GetPosition(this);
+            pressedAt = MouseOnScreen(e);
             CaptureMouse();
         }
 
         protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
         {
-            owner.SelectTile(this);
+            if (!selected) owner.SelectTile(this);
+        }
+
+        // In the units of Left and Top.
+        Point MouseOnScreen(MouseEventArgs e)
+        {
+            Point px = PointToScreen(e.GetPosition(this));
+            return PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice.Transform(px);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             if (!pressed || e.LeftButton != MouseButtonState.Pressed) return;
-            Point p = e.GetPosition(this);
-            if (Math.Abs(p.X - pressedAt.X) < 5 && Math.Abs(p.Y - pressedAt.Y) < 5) return;
-            pressed = false;
-            ReleaseMouseCapture();
-            DragMove();
-            KeepOnScreen();
-            Folder.x = Left;
-            Folder.y = Top;
-            owner.Save();
+            Vector by = MouseOnScreen(e) - pressedAt;
+            if (!dragging)
+            {
+                if (Math.Abs(by.X) < 5 && Math.Abs(by.Y) < 5) return;
+                dragging = true;
+                owner.StartDrag();
+            }
+            owner.Drag(by);
         }
 
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
+            // A plain click on one of a group selects just that one.
+            if (pressed && !dragging && (Keyboard.Modifiers & ModifierKeys.Control) == 0) owner.SelectTile(this);
             pressed = false;
             ReleaseMouseCapture();
+            EndMove();
         }
 
         protected override void OnLostMouseCapture(MouseEventArgs e)
         {
             pressed = false;
+            EndMove();
+        }
+
+        void EndMove()
+        {
+            if (!dragging) return;
+            dragging = false;
+            owner.EndDrag();
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.Key == Key.Enter) Open();
-        }
-
-        protected override void OnDeactivated(EventArgs e)
-        {
-            base.OnDeactivated(e);
-            Select(false);
         }
 
         protected override void OnMouseEnter(MouseEventArgs e)
