@@ -1,5 +1,5 @@
 // Tests for Naming.cs. Build from the root folder:
-// csc /out:agent-test\t.exe /r:System.dll /r:System.Core.dll /r:Microsoft.CSharp.dll Naming.cs agent-test\NamingTest.cs
+// csc /out:experiments\naming-test\t.exe /r:System.dll /r:System.Core.dll /r:Microsoft.CSharp.dll Naming.cs experiments\naming-test\NamingTest.cs
 // "t.exe" runs the checks (fixtures go in %TEMP%); "t.exe list" reads the machine's Start Menu.
 using System;
 using System.Collections.Generic;
