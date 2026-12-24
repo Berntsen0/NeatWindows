@@ -29,6 +29,7 @@ namespace NeatWindows
         static readonly HashSet<IntPtr> ours = new HashSet<IntPtr>();
         static IntPtr host;
         static IntPtr front;   // the opened folder: above our other windows
+        static IntPtr raised;  // a full-screen folder: above everything instead
 
         // The top-level window that holds the desktop icons. Changes when Explorer restarts.
         static IntPtr Host()
@@ -85,6 +86,7 @@ namespace NeatWindows
                 HwndSource.FromHwnd(handle).AddHook((IntPtr h, int message, IntPtr wp, IntPtr lp, ref bool handled) =>
                 {
                     if (message != WM_WINDOWPOSCHANGING && message != WM_WINDOWPOSCHANGED) return IntPtr.Zero;
+                    if (h == raised) return IntPtr.Zero;
                     // WINDOWPOS: hwnd, hwndInsertAfter, x, y, cx, cy, flags
                     if ((Marshal.ReadInt32(lp, 2 * IntPtr.Size + 16) & NoZOrder) != 0) return IntPtr.Zero;
                     if (message == WM_WINDOWPOSCHANGING) Marshal.WriteIntPtr(lp, IntPtr.Size, Above(h));
@@ -95,7 +97,12 @@ namespace NeatWindows
                     return IntPtr.Zero;
                 });
             };
-            w.Closed += delegate { ours.Remove(handle); if (front == handle) front = IntPtr.Zero; };
+            w.Closed += delegate
+            {
+                ours.Remove(handle);
+                if (front == handle) front = IntPtr.Zero;
+                if (raised == handle) raised = IntPtr.Zero;
+            };
         }
 
         // The window to be placed under: the opened folder, or else the lowest one above the desktop that is not ours.
@@ -108,11 +115,23 @@ namespace NeatWindows
             return at;   // zero is HWND_TOP: the desktop itself is in front
         }
 
+        // Lifts a pinned window above all apps and the taskbar, or puts it back on the desktop.
+        public static void Raise(Window w, bool on)
+        {
+            IntPtr h = new WindowInteropHelper(w).Handle;
+            if (h == IntPtr.Zero || on == (raised == h)) return;
+            if (on) raised = h;
+            SetWindowPos(h, new IntPtr(on ? -1 /* TOPMOST */ : -2 /* NOTOPMOST */), 0, 0, 0, 0, NoSize | NoMove | NoActivate);
+            if (on) return;
+            raised = IntPtr.Zero;
+            Place(w);
+        }
+
         // Needed before showing: "Show desktop" (Win+D) moves the desktop above other windows.
         public static void Place(Window w)
         {
             IntPtr h = new WindowInteropHelper(w).EnsureHandle();
-            SetWindowPos(h, Above(h), 0, 0, 0, 0, NoSize | NoMove | NoActivate);
+            if (h != raised) SetWindowPos(h, Above(h), 0, 0, 0, 0, NoSize | NoMove | NoActivate);
         }
     }
 }
