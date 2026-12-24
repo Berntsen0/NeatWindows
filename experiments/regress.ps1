@@ -2,6 +2,8 @@
 # every file it makes starts with "zz NW". Build first: .\build.ps1 -out .\experiments\NeatWindows-test.exe
 $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
 Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
+. "$PSScriptRoot\desktop.ps1"
+if (-not (Wait-Idle 6 40)) { 'SKIPPED: the PC is in use'; exit 2 }   # it needs the desktop in front
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class In {
@@ -43,6 +45,7 @@ $mine = @(Get-ChildItem $desk -Force -Filter *.lnk | Where-Object Name -notlike 
 
 $a = "$desk\zz NW a.lnk"; $b = "$desk\zz NW b.lnk"; $c = "$desk\zz NW c.lnk"; $p = "$public\zz NW public.lnk"
 try {
+  Show-Desktop
   Dummy $a; Dummy $b; Dummy $c; Dummy $p; Dummy "$desk\zz NW box.lnk"     # the last one is "the user's own" shortcut
   WriteConfig @{ hotkey=@('F24'); holdMs=300; visibleSeconds=1; realIcons=$true; folders=@(@{ name='zz NW box'; apps=@("$env:WINDIR\System32\notepad.exe") }) }
   Start-App
@@ -115,7 +118,7 @@ try {
   Check 'no other shortcut on the desktop was added or removed' { -not (Compare-Object $mine $still) }
   if (Test-Path "$cfg.errors.log") { Check 'no errors logged' $false; Get-Content "$cfg.errors.log" -TotalCount 15 }
 } finally {
-  Key 0x87 $true; Key 0x86 $true
+  Key 0x87 $true; Key 0x86 $true; Restore-Windows
   if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id }
   Get-ChildItem $desk, $public -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
 }

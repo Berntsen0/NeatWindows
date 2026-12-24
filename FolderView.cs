@@ -64,8 +64,8 @@ namespace NeatWindows
         Cell dragged;
         List<Cell> group = new List<Cell>();           // other selected apps that move along
         bool peeking;
-        readonly DispatcherTimer holdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        readonly DispatcherTimer edgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
+        readonly DispatcherTimer holdTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(500) };
+        readonly DispatcherTimer edgeTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(650) };
         int edge;
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
@@ -79,9 +79,9 @@ namespace NeatWindows
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
-            Topmost = true;
             Background = Brushes.Black;
             Native.HideFromAltTab(this);
+            DesktopLayer.Pin(this, true);
 
             using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
             var screen = Forms.Screen.FromPoint(originPx).Bounds;
@@ -93,7 +93,7 @@ namespace NeatWindows
             origin = new Point((originPx.X - screen.Left) / scale, (originPx.Y - screen.Top) / scale);
 
             done = Pill("Done", () => EndEdit());
-            add = Pill("+", () => { CloseThen(() => owner.PickApp(folder)); });
+            add = Pill("+", AddFiles);
             Grid root = new Grid();
             AddBackdrop(root, screen);
             root.Children.Add(dim);
@@ -127,18 +127,15 @@ namespace NeatWindows
         void AddBackdrop(Grid root, System.Drawing.Rectangle screen)
         {
             using (var shot = new System.Drawing.Bitmap(screen.Width, screen.Height))
-            using (var small = new System.Drawing.Bitmap(Math.Max(1, screen.Width / 6), Math.Max(1, screen.Height / 6)))
             {
                 try
                 {
                     using (var g = System.Drawing.Graphics.FromImage(shot)) g.CopyFromScreen(screen.Location, System.Drawing.Point.Empty, screen.Size);
                 }
                 catch (System.ComponentModel.Win32Exception) { }   // keeps a black backdrop
-                using (var g = System.Drawing.Graphics.FromImage(small))
-                {
-                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-                    g.DrawImage(shot, 0, 0, small.Width, small.Height);
-                }
+                int w = Math.Max(1, screen.Width / 6), h = Math.Max(1, screen.Height / 6);
+                // Without the apps, which would otherwise smear out from under their own windows.
+                System.Drawing.Bitmap small = DesktopLayer.Picture(screen, w, h) ?? new System.Drawing.Bitmap(shot, w, h);
                 root.Children.Add(new Image { Source = ToSource(shot), Stretch = Stretch.Fill });
 
                 // The blur fades out at the edges, so draw the picture larger than the canvas.
@@ -152,6 +149,7 @@ namespace NeatWindows
                 blurred.Source = target;
                 RenderOptions.SetBitmapScalingMode(blurred, BitmapScalingMode.HighQuality);
                 root.Children.Add(blurred);
+                small.Dispose();
             }
         }
 
@@ -318,7 +316,11 @@ namespace NeatWindows
             {
                 if (!selected.Contains(c)) SelectOnly(c);
                 anchor = c;
-                c.ContextMenu = MenuFor(c);
+            };
+            c.MouseRightButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                if (!c.IsRenaming && !dragging) Later(() => ShowMenu(c));
             };
             c.Badge.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             c.Badge.MouseLeftButtonUp += (s, e) => { e.Handled = true; TakeOut(new List<Cell> { c }, null); };
@@ -327,6 +329,66 @@ namespace NeatWindows
                 string now = owner.RenameFile(c.App, name);
                 if (now != null) c.SetApp(now);
             };
+        }
+
+        void AddFiles()
+        {
+            busy = true;
+            bool added;
+            try { added = owner.Pick(folder, this); }
+            finally { busy = false; }
+            Activate();
+            if (!added) return;
+            selected.Clear();
+            anchor = null;
+            Fill();
+            GoTo(Pages - 1);
+        }
+
+        void ShowMenu(Cell c)
+        {
+            if (closing) return;
+            List<Cell> chosen = Chosen();
+            bool desktop = chosen.All(x => DesktopFiles.OnDesktop(x.App));
+            var menu = new ShellMenu();
+            menu.Extra.Add(new KeyValuePair<string, Action>(desktop ? "Move back to the desktop" : "Remove from folder", () => TakeOut(chosen, null)));
+            if (chosen.Count == 1)
+                menu.Extra.Add(new KeyValuePair<string, Action>("Show in Explorer", () => CloseThen(() => Process.Start("explorer.exe", "/select,\"" + c.App + "\""))));
+            menu.Extra.Add(new KeyValuePair<string, Action>("Edit folder", BeginEdit));
+            menu.Instead["delete"] = DeleteFiles;
+            menu.Instead["rename"] = () => Later(RenameChosen);
+            if (chosen.Count > 1) menu.Without.Add("rename");
+            // Files elsewhere, such as Windows programs, can only be taken out of the folder.
+            if (!desktop) menu.Without.UnionWith(new[] { "delete", "rename", "cut" });
+            else if (chosen.Any(x => IsShared(x.App))) menu.DeleteText = SharedDelete;
+
+            var cursor = Forms.Cursor.Position;
+            bool shown;
+            busy = true;
+            try
+            {
+                shown = menu.Show((HwndSource)PresentationSource.FromVisual(this), chosen.Select(x => x.App).ToList(),
+                    cursor.X, cursor.Y, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+            }
+            finally { busy = false; }
+            if (!shown)
+            {
+                // Missing files, network paths, or files from different places: a simple menu of our own.
+                ContextMenu simple = MenuFor(c);
+                simple.PlacementTarget = c;
+                simple.IsOpen = true;
+                return;
+            }
+            if (closing) return;
+            if (!DesktopLayer.Focused) { closing = true; Close(); return; }   // the command opened something
+            Later(owner.FollowFiles);
+        }
+
+        const string SharedDelete = "Delete (for every account on this PC)";
+
+        static bool IsShared(string app)
+        {
+            return app.StartsWith(DesktopFiles.PublicDesktop + "\\", StringComparison.OrdinalIgnoreCase);
         }
 
         ContextMenu MenuFor(Cell c)
@@ -342,8 +404,7 @@ namespace NeatWindows
             // Files elsewhere, such as Windows programs, can only be taken out of the folder.
             if (desktop)
             {
-                bool shared = chosen.Any(x => x.App.StartsWith(DesktopFiles.PublicDesktop + "\\", StringComparison.OrdinalIgnoreCase));
-                menu.Items.Add(Ui.Item(shared ? "Delete (for every account on this PC)" : "Delete", () => DeleteFiles()));
+                menu.Items.Add(Ui.Item(chosen.Any(x => IsShared(x.App)) ? SharedDelete : "Delete", () => DeleteFiles()));
             }
             menu.Items.Add(new Separator());
             menu.Items.Add(Ui.Item(desktop ? "Move back to the desktop" : "Remove from folder", () => TakeOut(chosen, null)));
@@ -487,6 +548,8 @@ namespace NeatWindows
             body.BeginAnimation(OpacityProperty, fade);
         }
 
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+
         public void Dismiss() { CloseThen(null); }
 
         void CloseThen(Action next)
@@ -494,7 +557,13 @@ namespace NeatWindows
             if (closing) return;
             if (renaming) EndRename(true);
             closing = true;
-            AnimateOpen(false, () => { Close(); if (next != null) next(); });
+            AnimateOpen(false, () =>
+            {
+                AllowSetForegroundWindow(-1);   // lets a launched app come to the front
+                if (next != null) next();
+                DesktopLayer.ReturnFocus();
+                Close();
+            });
         }
 
         void Launch(List<Cell> chosen)
@@ -633,9 +702,17 @@ namespace NeatWindows
             Layout(true);
         }
 
-        protected override void OnMouseWheel(MouseWheelEventArgs e)
+        // Read from Windows directly: WPF drops the wheel until the mouse has moved over a new window.
+        protected override void OnSourceInitialized(EventArgs e)
         {
-            if (!dragging) GoTo(page + (e.Delta < 0 ? 1 : -1));
+            base.OnSourceInitialized(e);
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook((IntPtr h, int message, IntPtr wp, IntPtr lp, ref bool handled) =>
+            {
+                if (message != 0x20A /* WM_MOUSEWHEEL */) return IntPtr.Zero;
+                handled = true;
+                if (!dragging && !closing) GoTo(page + ((short)(wp.ToInt64() >> 16) < 0 ? 1 : -1));
+                return IntPtr.Zero;
+            });
         }
 
         protected override void OnPreviewKeyDown(KeyEventArgs e)

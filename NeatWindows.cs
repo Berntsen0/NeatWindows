@@ -171,9 +171,9 @@ namespace NeatWindows
             w.AllowsTransparency = true;
             w.Background = Brushes.Transparent;
             w.ShowInTaskbar = false;
-            w.Topmost = true;
             w.ResizeMode = ResizeMode.NoResize;
             Native.HideFromAltTab(w);
+            DesktopLayer.Pin(w);
         }
 
         // Work area of the monitor that holds a point, in WPF units (SystemParameters.WorkArea is the primary only).
@@ -518,7 +518,11 @@ namespace NeatWindows
             if (!held) { heldSince = -1; blocked = byHotkey = false; }
             else
             {
-                if (heldSince < 0) heldSince = now;
+                if (heldSince < 0)
+                {
+                    heldSince = now;
+                    if (!DesktopLayer.Focused) blocked = true;   // the user is in some app, not at the desktop
+                }
                 if (!blocked && OtherKeyDown())
                 {
                     blocked = true;   // part of another shortcut, such as Ctrl+Shift+T
@@ -572,22 +576,28 @@ namespace NeatWindows
         void Reveal()
         {
             KeepAlive();
-            if (visible) return;
+            if (visible)
+            {
+                // "Show desktop" may have put the desktop in front of them.
+                if (view == null) foreach (Tile t in tiles) DesktopLayer.Place(t);
+                return;
+            }
             visible = true;
-            foreach (Tile t in tiles) { t.Opacity = 1; t.Show(); }
+            foreach (Tile t in tiles) { DesktopLayer.Place(t); t.Opacity = 1; t.Show(); }
             Later(FollowFiles);   // reads the disk, so not before the folders are on screen
         }
 
         void HideAll()
         {
             visible = false;
+            DesktopLayer.ReturnFocus();
             foreach (Tile t in tiles) { t.Select(false); t.Hide(); }
             Later(FollowFiles);
         }
 
         static void Later(Action a) { Application.Current.Dispatcher.BeginInvoke(a, DispatcherPriority.Background); }
 
-        void FollowFiles()
+        public void FollowFiles()
         {
             if (!DesktopFiles.Reconcile(config)) return;
             Save();
@@ -598,7 +608,7 @@ namespace NeatWindows
         {
             Tile t = new Tile(f, this);
             tiles.Add(t);
-            if (visible) t.Show();
+            if (visible) { DesktopLayer.Place(t); t.Show(); }
             else t.WarmUp();
         }
 
@@ -630,6 +640,7 @@ namespace NeatWindows
             FolderView v = new FolderView(folder, this, from);
             v.Closed += delegate { if (view == v) view = null; KeepAlive(); };
             view = v;
+            DesktopLayer.Place(v);
             v.Show();
             v.Activate();
         }
@@ -686,7 +697,13 @@ namespace NeatWindows
 
         public void PickApp(Folder folder)
         {
-            if (dialogOpen) return;
+            if (Pick(folder, null)) OpenView(folder, Forms.Cursor.Position);
+        }
+
+        // Lets the user choose files and adds them. False if nothing was added.
+        public bool Pick(Folder folder, Window window)
+        {
+            if (dialogOpen) return false;
             dialogOpen = true;
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
@@ -697,12 +714,12 @@ namespace NeatWindows
                 DereferenceLinks = false
             };
             bool picked;
-            try { picked = dialog.ShowDialog() == true; }
+            try { picked = (window == null ? dialog.ShowDialog() : dialog.ShowDialog(window)) == true; }
             finally { dialogOpen = false; }
             KeepAlive();
-            if (!config.folders.Contains(folder)) return;   // removed in the meantime
-            if (picked) AddApps(folder, dialog.FileNames);
-            OpenView(folder, Forms.Cursor.Position);
+            if (!picked || !config.folders.Contains(folder)) return false;   // removed in the meantime
+            AddApps(folder, dialog.FileNames);
+            return true;
         }
 
         public void AddApps(Folder folder, IEnumerable<string> paths)
@@ -779,6 +796,7 @@ namespace NeatWindows
         void PlaceWhenShown(string path, System.Drawing.Point px)
         {
             Ghost ghost = new Ghost(path, px);
+            DesktopLayer.Place(ghost);
             ghost.Show();
             int tries = 0, moves = 0, steady = 0;
             var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -822,7 +840,8 @@ namespace NeatWindows
             Folder folder = Add(Naming.Suggest(files), at ?? Forms.Cursor.Position);
             AddApps(folder, files);
             Reveal();
-            OpenView(folder, at ?? Forms.Cursor.Position);
+            // Sent from a window: the folder is ready, but do not open it underneath that window.
+            if (DesktopLayer.Focused) OpenView(folder, at ?? Forms.Cursor.Position);
         }
 
         // Show the desktop icon again once no folder holds it.
@@ -861,6 +880,7 @@ namespace NeatWindows
             if (config.realIcons) Shortcuts.Delete(folder);
             Shortcuts.Clean(config);
             Save();
+            DesktopLayer.ReturnFocus();
             foreach (Tile t in tiles.Where(t => t.Folder == folder).ToList())
             {
                 tiles.Remove(t);
