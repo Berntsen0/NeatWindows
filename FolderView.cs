@@ -38,7 +38,7 @@ namespace NeatWindows
         readonly Folder folder;
         readonly Controller owner;
         readonly Point origin;                        // middle of the folder's icon, in WPF units
-        readonly Rect work;                           // work area of its monitor, in WPF units
+        Rect work;                                    // work area of its monitor, in WPF units
         readonly double scale;                        // screen pixels per WPF unit
         readonly bool motion = SystemParameters.ClientAreaAnimation;
 
@@ -94,6 +94,7 @@ namespace NeatWindows
             new PropertyMetadata(0.0, (d, e) => ((FolderView)d).scroll.ScrollToVerticalOffset((double)e.NewValue)));
         double scrollTarget;
         bool scrolling;
+        int scrolls;                                   // an old animation still reports that it is done
 
         // originPx: middle of the folder's icon, in screen pixels.
         public FolderView(Folder folder, Controller owner, System.Drawing.Point originPx)
@@ -114,8 +115,7 @@ namespace NeatWindows
             DesktopLayer.Pin(this, true);
 
             using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
-            var area = Forms.Screen.FromPoint(originPx).WorkingArea;
-            work = new Rect(area.Left / scale, area.Top / scale, area.Width / scale, area.Height / scale);
+            work = WorkArea(originPx);
             origin = new Point(originPx.X / scale, originPx.Y / scale);
             WindowStartupLocation = WindowStartupLocation.Manual;
 
@@ -216,6 +216,12 @@ namespace NeatWindows
         {
             return new Point(Math.Round(Math.Max(work.Left, Math.Min(p.X, work.Right - size.Width))),
                 Math.Round(Math.Max(work.Top, Math.Min(p.Y, work.Bottom - size.Height))));
+        }
+
+        Rect WorkArea(System.Drawing.Point px)
+        {
+            var area = Forms.Screen.FromPoint(px).WorkingArea;
+            return new Rect(area.Left / scale, area.Top / scale, area.Width / scale, area.Height / scale);
         }
 
         Size PanelNow { get { return new Size(Width - 2 * Edge, Height - 2 * Edge); } }
@@ -339,6 +345,7 @@ namespace NeatWindows
                 DragMove();
                 if (Left == x && Top == y) return;
                 moved = true;
+                work = WorkArea(new System.Drawing.Point((int)((Left + Width / 2) * scale), (int)((Top + Height / 2) * scale)));
                 Point at = Inside(new Point(Left + Edge, Top + Edge), PanelNow, work);
                 Left = at.X - Edge;
                 Top = at.Y - Edge;
@@ -364,6 +371,7 @@ namespace NeatWindows
             {
                 prompt.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 if (mode != Drags.None) CancelMouse();
+                StopScrolling();
                 scroll.ScrollToTop();
                 Layout(false);
                 LoadIcons();
@@ -375,6 +383,7 @@ namespace NeatWindows
             typed.Children.Add(search);
             field.Children.Add(typed);
             Border box = new Border { Width = 120, Height = 28, CornerRadius = new CornerRadius(6), Background = Theme.Raised, Margin = new Thickness(8, 0, 4, 0), Child = field };
+            box.MouseLeftButtonDown += (s, e) => { e.Handled = true; EndRename(true); search.Focus(); };
 
             foreach (FrameworkElement e in new FrameworkElement[] { more, add, sort, viewButton, box })
             {
@@ -897,7 +906,8 @@ namespace NeatWindows
             content.Height = (shown.Count + columns - 1) / columns * cellH;
             empty.Text = cells.Count == 0 ? "No apps yet. Press + or drop files here." : "Nothing found";
             empty.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            count.Text = text.Length > 0 ? shown.Count + " of " + cells.Count : cells.Count == 1 ? "1 item" : cells.Count + " items";
+            int all = cells.Count + (mode == Drags.Drag && CanReorder ? group.Count : 0);
+            count.Text = text.Length > 0 ? shown.Count + " of " + all : all == 1 ? "1 item" : all + " items";
         }
 
         // Where an app belongs, also while it is still on its way there.
@@ -932,6 +942,7 @@ namespace NeatWindows
         {
             if (!scrolling) return;
             scrolling = false;
+            scrolls++;
             double at = scroll.VerticalOffset;
             BeginAnimation(ScrollProperty, null);
             scroll.ScrollToVerticalOffset(at);
@@ -946,8 +957,10 @@ namespace NeatWindows
             scrolling = true;
             var a = Ease(to, 140);
             a.From = from;
+            int number = ++scrolls;
             a.Completed += delegate
             {
+                if (number != scrolls) return;
                 scrolling = false;
                 SetValue(ScrollProperty, to);
                 BeginAnimation(ScrollProperty, null);
