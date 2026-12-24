@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
 Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+. "$PSScriptRoot\desktop.ps1"
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class In {
@@ -98,6 +99,7 @@ $tile = @(746, 542)   # middle of the folder icon at 700,500
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $bin = "$($desk.Substring(0,3))`$Recycle.Bin\$sid"
 $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
 try {
+  Show-Desktop
   Check 'starts' { (Config).folders[0].id }
   $script:id = (Config).folders[0].id
   Start-Sleep 1
@@ -152,6 +154,7 @@ try {
   Check 'dragged out: gone from folder, visible' { (Apps) -notcontains 'zz NW b' -and -not (Hidden $b) }
   Check 'folder closes to show the desktop' { -not (IsOpen) }
   Check 'lands where it was dropped' { $q = IconAt $b; [math]::Abs($q.x + 24 - $away[0]) -lt 80 -and [math]::Abs($q.y + 24 - $away[1]) -lt 80 }
+  # Scrolls without moving the mouse first, which once did nothing.
   Open; [In]::mouse_event(0x800,0,0,-120,[IntPtr]::Zero); Start-Sleep -Milliseconds 400
   Drag (Cell ((At 'outside') - 9)) @(($away[0] - 200), $away[1])
   $made = "$desk\outside.txt.lnk", "$desk\outside.lnk"
@@ -178,6 +181,7 @@ try {
   [In]::mouse_event(4,0,0,0,[IntPtr]::Zero); foreach ($k in 0x87, 0x11) { [In]::keybd_event($k,0,2,[IntPtr]::Zero) }
   if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 20 }
   Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+  Restore-Windows
   Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
   foreach ($m in "$desk\outside.txt.lnk", "$desk\outside.lnk") { if ((Test-Path $m) -and $sh.CreateShortcut($m).TargetPath -eq $outside) { Remove-Item $m } }
 }
