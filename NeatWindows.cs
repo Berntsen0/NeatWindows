@@ -49,11 +49,14 @@ namespace NeatWindows
         public double visibleSeconds { get; set; }
         public List<Folder> folders { get; set; }
         public bool realIcons { get; set; }          // leave folder shortcuts on the desktop after exit
+        public bool doubleClick { get; set; }        // a double-click on the bare desktop shows the folders too
         public List<string> hidden { get; set; }     // desktop files hidden by NeatWindows
         public Dictionary<string, string> ids { get; set; }   // file IDs, to find moved files again
 
         public Look look { get; set; }
         public TaskbarOptions taskbar { get; set; }
+
+        public Config() { doubleClick = true; }      // on unless the file says otherwise
 
         public static Config Load(string path)
         {
@@ -142,6 +145,7 @@ namespace NeatWindows
             b.Append("  \"holdMs\": " + js.Serialize(holdMs) + ",\r\n");
             b.Append("  \"visibleSeconds\": " + js.Serialize(visibleSeconds) + ",\r\n");
             b.Append("  \"realIcons\": " + js.Serialize(realIcons) + ",\r\n");
+            b.Append("  \"doubleClick\": " + js.Serialize(doubleClick) + ",\r\n");
             b.Append("  \"look\": " + js.Serialize((look ?? new Look()).Check()) + ",\r\n");
             b.Append("  \"taskbar\": " + js.Serialize((taskbar ?? new TaskbarOptions()).Check()) + ",\r\n");
             b.Append("  \"hidden\": " + js.Serialize(hidden) + ",\r\n");
@@ -803,9 +807,27 @@ namespace NeatWindows
             desktopMenu = null;
         }
 
-        // A button went down somewhere: outside the menu, that closes it.
-        void Pressed(int x, int y)
+        bool clicked;                    // a first click on the bare desktop, waiting for a second
+        uint clickTime;
+        System.Drawing.Point clickAt;
+
+        // Both clicks must hit the bare desktop, so that closing a window with the first does not count.
+        void DoubleClick(int x, int y, bool primary, uint time)
         {
+            if (!primary || !config.doubleClick || !DesktopHit.Blank(x, y)) { clicked = false; return; }
+            var within = Forms.SystemInformation.DoubleClickSize;
+            bool second = clicked && time - clickTime <= (uint)Forms.SystemInformation.DoubleClickTime
+                && Math.Abs(x - clickAt.X) <= within.Width / 2 && Math.Abs(y - clickAt.Y) <= within.Height / 2;
+            clicked = !second;
+            clickTime = time;
+            clickAt = new System.Drawing.Point(x, y);
+            if (second) Reveal();
+        }
+
+        // A button went down somewhere: outside the menu, that closes it.
+        void Pressed(int x, int y, bool primary, uint time)
+        {
+            DoubleClick(x, y, primary, time);
             ContextMenu menu = desktopMenu;
             if (menu == null || PresentationSource.FromVisual(menu) == null) return;
             if (!new Rect(menu.RenderSize).Contains(menu.PointFromScreen(new Point(x, y)))) CloseDesktopMenu();

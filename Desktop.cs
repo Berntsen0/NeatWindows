@@ -122,13 +122,14 @@ namespace NeatWindows
 
         static readonly IntPtr Ours = new IntPtr(0x4E57);   // marks the click we send ourselves
         readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
-        readonly Action<int, int> rightClick, pressed;
+        readonly Action<int, int> rightClick;
+        readonly Action<int, int, bool, uint> pressed;   // place, primary button, time
         readonly HookProc proc;
         IntPtr hook;
         bool swallowed;
 
         // Both are called on the calling thread: rightClick instead of Explorer's menu, pressed for any button.
-        public MouseWatch(Action<int, int> rightClick, Action<int, int> pressed)
+        public MouseWatch(Action<int, int> rightClick, Action<int, int, bool, uint> pressed)
         {
             this.rightClick = rightClick;
             this.pressed = pressed;
@@ -155,10 +156,12 @@ namespace NeatWindows
                     bool swapped = Forms.SystemInformation.MouseButtonsSwapped;
                     int down = swapped ? 0x201 : 0x204, up = down + 1;
                     int x = info.x, y = info.y;
+                    uint time = info.time;
+                    bool primary = message == (swapped ? 0x204 : 0x201);
                     if (message == down)
                     {
                         swallowed = (Native.GetAsyncKeyState(0x10) & 0x8000) == 0 && DesktopHit.Blank(x, y);
-                        ui.BeginInvoke(new Action(() => pressed(x, y)));
+                        ui.BeginInvoke(new Action(() => pressed(x, y, false, time)));
                         if (swallowed) return new IntPtr(1);
                     }
                     else if (message == up && swallowed)
@@ -167,7 +170,7 @@ namespace NeatWindows
                         ui.BeginInvoke(new Action(() => rightClick(x, y)));
                         return new IntPtr(1);
                     }
-                    else if (message == 0x201 || message == 0x204 || message == 0x207) ui.BeginInvoke(new Action(() => pressed(x, y)));
+                    else if (message == 0x201 || message == 0x204 || message == 0x207) ui.BeginInvoke(new Action(() => pressed(x, y, primary, time)));
                 }
             }
             return CallNextHookEx(hook, code, wp, lp);
