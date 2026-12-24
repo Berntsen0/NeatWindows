@@ -2,3 +2,11 @@ NeatWindows.exe
 config.json
 *.ico
 experiments/*.exe
+icons/
+*.tmp
+*.bak
+*.errors.log
+experiments/**/*.exe
+experiments/icons-test/*.png
+experiments/icons-test/data/
+icons/*.tmp
