@@ -123,7 +123,15 @@ namespace NeatWindows
 
             if (FadeMs > 0) root.Opacity = 0;   // until the first frame is drawn
             ContentRendered += delegate { root.Opacity = 1; rendered = true; FocusPanel(); AnimateOpen(); LoadIcons(); };
-            Deactivated += delegate { if (!busy) Leave(null, false); };
+            Deactivated += delegate
+            {
+                if (busy || closing) return;
+                if (!ButtonDown) { Leave(null, false); return; }
+                buttonWas = true;
+                draggedOver = dropped = false;
+                dropTimer.Start();
+            };
+            dropTimer.Tick += delegate { FollowDrag(); };
             Closing += delegate
             {
                 // Also when closed from outside, halfway through fading.
@@ -394,8 +402,14 @@ namespace NeatWindows
                 header.Children.Add(e);
             }
 
-            TextBlock mark = Glyph("\uE8B7", 15, Theme.Accent(folder));
-            mark.Margin = new Thickness(0, 0, 8, 0);
+            // The Windows folder glyph does not look like one at this size.
+            var mark = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M0,2 Q0,0.5 1.5,0.5 H5.5 L7.5,2.5 H14.5 Q16,2.5 16,4 V11.5 Q16,13 14.5,13 H1.5 Q0,13 0,11.5 Z"),
+                Fill = Theme.Accent(folder),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(1, 1, 9, 0)
+            };
             header.Children.Add(mark);
 
             title.FontSize = 15.5;
@@ -1435,6 +1449,34 @@ namespace NeatWindows
 
         // ---- Files dragged in from Explorer ----------------------------------------------
 
+        // Pressing the mouse outside may be the start of dragging something in here, so the panel
+        // only closes once the button is let go somewhere else.
+        readonly DispatcherTimer dropTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(30) };
+        readonly Stopwatch letGo = new Stopwatch();
+        bool buttonWas, draggedOver, dropped;
+
+        static bool ButtonDown { get { return Native.GetAsyncKeyState(1) < 0 || Native.GetAsyncKeyState(2) < 0; } }
+
+        void FollowDrag()
+        {
+            if (closing || IsActive) { dropTimer.Stop(); return; }
+            if (ButtonDown) { buttonWas = true; letGo.Reset(); return; }
+            if (!buttonWas) return;   // Windows refused the focus after a drop: wait for the next click
+            letGo.Start();
+            var at = Forms.Cursor.Position;
+            if (draggedOver && new Rect(Left, Top, Width, Height).Contains(at.X / scale, at.Y / scale))
+            {
+                // The drop arrives a moment after the button is let go.
+                if (!dropped && letGo.ElapsedMilliseconds < 1000) return;
+                buttonWas = draggedOver = dropped = false;
+                Activate();
+                FocusPanel();
+                return;
+            }
+            dropTimer.Stop();
+            Leave(null, false);
+        }
+
         protected override void OnPreviewDragOver(DragEventArgs e)
         {
             // Never "Move": Explorer would delete the dragged file.
@@ -1442,12 +1484,14 @@ namespace NeatWindows
                 ? e.AllowedEffects & (DragDropEffects.Link | DragDropEffects.Copy)
                 : DragDropEffects.None;
             e.Handled = true;
+            draggedOver = true;
             owner.KeepAlive();
         }
 
         protected override void OnPreviewDrop(DragEventArgs e)
         {
             e.Handled = true;
+            dropped = true;
             string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files == null) { e.Effects = DragDropEffects.None; return; }
             e.Effects = e.AllowedEffects & (DragDropEffects.Link | DragDropEffects.Copy);

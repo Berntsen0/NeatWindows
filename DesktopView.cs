@@ -29,7 +29,7 @@ public static class DesktopView
         void GetCurrentViewMode(); void SetCurrentViewMode(); void GetFolder();
         IntPtr Item(int index);
         int ItemCount(uint flags);
-        void Items(); void GetSelectionMarkedItem(); void GetFocusedItem();
+        void Items(); int GetSelectionMarkedItem(); void GetFocusedItem();
         POINT GetItemPosition(IntPtr pidl);
         POINT GetSpacing(IntPtr point);
         void GetDefaultSpacing();
@@ -111,6 +111,17 @@ public static class DesktopView
         p.x = icon.X;
         p.y = icon.Y;
         return ClientToScreen(List(), ref p);
+    }
+
+    // The path of the selected icon if exactly one is selected, else null.
+    public static string OnlySelected()
+    {
+        IFolderView view = View();
+        if (view.ItemCount(1 /* SVGIO_SELECTION */) != 1) return null;
+        IntPtr pidl = view.Item(view.GetSelectionMarkedItem());
+        string path = SHGetNameFromIDList(pidl, 0x80028000);
+        Marshal.FreeCoTaskMem(pidl);
+        return path;
     }
 
     public static bool AutoArrange() { return View().GetAutoArrange() == 0; }

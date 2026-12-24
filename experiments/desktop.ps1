@@ -32,7 +32,9 @@ function Show-Desktop {
   Start-Sleep -Milliseconds 500
   $t = [Diagnostics.Stopwatch]::StartNew()
   while (-not (Test-DesktopFront)) { if ($t.ElapsedMilliseconds -gt 4000) { throw "the desktop did not get the focus; in front: $([Desk]::FrontClass())" }
-    [Desk]::Click(400, 700) | Out-Null; Start-Sleep -Milliseconds 300 }   # the minimized window can keep the focus
+    # The first free spot: the search window of Windows can lie over the desktop, even unseen.
+    foreach ($spot in @(400, 700), @(1500, 700), @(1200, 950), @(1700, 300)) { if ([Desk]::Click($spot[0], $spot[1])) { break } }
+    Start-Sleep -Milliseconds 300 }   # the minimized window can keep the focus
   Start-Sleep -Milliseconds 400
 }
 function Restore-Windows { if ($script:shellApp) { $script:shellApp.UndoMinimizeALL(); $script:shellApp = $null } }

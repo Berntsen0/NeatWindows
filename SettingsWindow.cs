@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -630,6 +631,26 @@ namespace NeatWindows
             Confirm(card, "Restore all desktop icons", "Show every file that NeatWindows has hidden.",
                 "Restore", "Show all hidden files on the desktop again? Your folders stay as they are.",
                 () => owner.RestoreAll());
+
+            List<string> backups = owner.Backups().Take(5).ToList();
+            if (backups.Count == 0) return;
+            card = Section(body, "Earlier settings");
+            foreach (string b in backups)
+            {
+                string file = b, what;
+                try
+                {
+                    Config c = Config.Load(file);
+                    what = c.folders.Count + (c.folders.Count == 1 ? " folder" : " folders") + " with "
+                        + c.folders.Sum(f => f.apps.Count) + " icons in total.";
+                }
+                catch (Exception) { continue; }   // damaged: nothing to go back to
+                bool last = file.EndsWith("-before-restore.json");
+                string name = last ? "Before you last went back" : File.GetLastWriteTime(file).ToString("d MMMM yyyy, HH:mm");
+                Confirm(card, name, what, "Go back",
+                    "Go back to these folders and settings? Files that were not in a folder then return to the desktop. Nothing is deleted.",
+                    () => owner.RestoreBackup(file));
+            }
         }
 
         // ---- Building blocks

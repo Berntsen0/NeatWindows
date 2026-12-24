@@ -273,16 +273,51 @@ namespace NeatWindows
         {
             try
             {
-                string dir = Path.Combine(Path.GetDirectoryName(configPath), "backups");
-                Directory.CreateDirectory(dir);
-                string start = Path.GetFileNameWithoutExtension(configPath) + "-";
-                string copy = Path.Combine(dir, start + DateTime.Now.ToString("yyyy-MM-dd") + ".json");
+                Directory.CreateDirectory(BackupDir);
+                string copy = BackupFile(DateTime.Now.ToString("yyyy-MM-dd"));
                 if (File.Exists(copy)) return;
                 File.Copy(configPath, copy);
-                foreach (string old in Directory.GetFiles(dir, start + "????-??-??.json").OrderByDescending(f => f).Skip(10)) File.Delete(old);
+                foreach (string old in Directory.GetFiles(BackupDir, Path.GetFileName(BackupFile("????-??-??"))).OrderByDescending(f => f).Skip(10)) File.Delete(old);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+
+        string BackupDir { get { return Path.Combine(Path.GetDirectoryName(configPath), "backups"); } }
+
+        string BackupFile(string which) { return Path.Combine(BackupDir, Path.GetFileNameWithoutExtension(configPath) + "-" + which + ".json"); }
+
+        // Newest first, without days on which nothing had changed. The settings from just before the last restore are among them.
+        public List<string> Backups()
+        {
+            try
+            {
+                return Directory.GetFiles(BackupDir, Path.GetFileName(BackupFile("*")))
+                    .GroupBy(f => File.GetLastWriteTimeUtc(f)).OrderByDescending(g => g.Key).Select(g => g.First()).ToList();
+            }
+            catch (IOException) { return new List<string>(); }
+            catch (UnauthorizedAccessException) { return new List<string>(); }
+        }
+
+        // Goes back to a backup. Afterwards exactly the desktop files that are in a folder are hidden.
+        public void RestoreBackup(string backup)
+        {
+            try
+            {
+                Config next = Config.Load(backup);
+                next.hidden.Clear();   // what is hidden now counts, and Apply adds that
+                Save();
+                File.Copy(configPath, BackupFile("before-restore"), true);
+                if (view != null) view.Close();
+                foreach (Folder f in config.folders) Shortcuts.Delete(f);
+                Apply(next);
+                var filed = new HashSet<string>(config.folders.SelectMany(f => f.apps), StringComparer.OrdinalIgnoreCase);
+                foreach (string path in config.hidden.Where(h => !filed.Contains(h)).ToList()) DesktopFiles.Unhide(config, path);
+                foreach (string path in filed) DesktopFiles.Hide(config, path, Save);
+                Save();
+                if (settings != null) Reveal();
+            }
+            catch (Exception ex) { Tell("The backup was not restored: " + ex.Message); }
         }
 
         // Starts using a config: at start-up, and again after the user edited the file.
