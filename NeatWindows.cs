@@ -484,6 +484,14 @@ namespace NeatWindows
             menu.MenuItems.Add("New folder", delegate { NewFolder(); });
             menu.MenuItems.Add("Open config file", delegate { Process.Start("notepad.exe", "\"" + configPath + "\""); });
             menu.MenuItems.Add("Restore all desktop icons", delegate { RestoreAll(); });
+            var autostart = new Forms.MenuItem("Start with Windows") { Checked = Autostart.On };
+            autostart.Click += delegate
+            {
+                try { Autostart.On = !Autostart.On; }
+                catch (Exception ex) { Tell("Not changed: " + ex.Message); }
+                autostart.Checked = Autostart.On;
+            };
+            menu.MenuItems.Add(autostart);
             menu.MenuItems.Add("Exit", delegate { Application.Current.Shutdown(); });
             tray = new Forms.NotifyIcon
             {
@@ -857,6 +865,29 @@ namespace NeatWindows
             {
                 tiles.Remove(t);
                 t.Close();
+            }
+        }
+    }
+
+    // Starts NeatWindows at sign-in, for this user only.
+    static class Autostart
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "NeatWindows";
+
+        static string Command { get { return "\"" + Process.GetCurrentProcess().MainModule.FileName + "\""; } }
+
+        public static bool On
+        {
+            get
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+                    return key != null && string.Equals(key.GetValue(Name) as string, Command, StringComparison.OrdinalIgnoreCase);
+            }
+            set
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+                    if (value) key.SetValue(Name, Command);
+                    else key.DeleteValue(Name, false);
             }
         }
     }
