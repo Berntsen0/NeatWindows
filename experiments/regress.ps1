@@ -112,6 +112,7 @@ try {
   [IO.File]::WriteAllText($cfg, '{ broken'); Start-Sleep 2
   Check 'survives a broken config edit' { -not $app.HasExited }
   Check 'keeps a backup of the config' { Test-Path "$cfg.bak" }
+  Check 'and one for today' { (Get-Content "$work\backups\config-$(Get-Date -Format yyyy-MM-dd).json" -Raw | ConvertFrom-Json).folders.Count -gt 0 }
   Send '--exit'
   Check '--exit stops the app' { $app.HasExited }
   $still = @(Get-ChildItem $desk -Force -Filter *.lnk | Where-Object Name -notlike 'zz NW*' | ForEach-Object Name)

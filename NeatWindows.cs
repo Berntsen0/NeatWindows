@@ -226,12 +226,32 @@ namespace NeatWindows
             this.configPath = configPath;
             Shortcuts.ConfigPath = configPath;
             CreateTray();
+            bool isNew = !File.Exists(configPath);
             Config first = Config.Load(configPath);
+            if (!isNew) BackUp();
             configWritten = File.GetLastWriteTimeUtc(configPath);
             Apply(first);
             timer.Tick += delegate { Tick(); };
             saveTimer.Tick += delegate { Save(); };
             timer.Start();
+            if (isNew) Tell("Hold " + string.Join(" + ", first.hotkey.ToArray()) + " at the desktop to see your folders. Click this icon for settings.");
+        }
+
+        // Keeps a copy of the settings for each of the last ten days it was started, as they were at that start.
+        void BackUp()
+        {
+            try
+            {
+                string dir = Path.Combine(Path.GetDirectoryName(configPath), "backups");
+                Directory.CreateDirectory(dir);
+                string start = Path.GetFileNameWithoutExtension(configPath) + "-";
+                string copy = Path.Combine(dir, start + DateTime.Now.ToString("yyyy-MM-dd") + ".json");
+                if (File.Exists(copy)) return;
+                File.Copy(configPath, copy);
+                foreach (string old in Directory.GetFiles(dir, start + "????-??-??.json").OrderByDescending(f => f).Skip(10)) File.Delete(old);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         // Starts using a config: at start-up, and again after the user edited the file.
