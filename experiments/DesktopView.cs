@@ -1,0 +1,111 @@
+// Reads and positions real desktop icons through the shell's IFolderView interface.
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class DesktopView
+{
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x, y; }
+
+    [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IServiceProvider
+    {
+        [return: MarshalAs(UnmanagedType.IUnknown)]
+        object QueryService(ref Guid service, ref Guid riid);
+    }
+
+    [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellBrowser
+    {
+        // Unused methods are placeholders that keep the vtable order.
+        void a(); void b(); void c(); void d(); void e(); void f(); void g(); void h(); void i(); void j(); void k(); void l();
+        [return: MarshalAs(UnmanagedType.IUnknown)]
+        object QueryActiveShellView();
+    }
+
+    [ComImport, Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFolderView
+    {
+        void GetCurrentViewMode(); void SetCurrentViewMode(); void GetFolder();
+        IntPtr Item(int index);
+        int ItemCount(uint flags);
+        void Items(); void GetSelectionMarkedItem(); void GetFocusedItem();
+        POINT GetItemPosition(IntPtr pidl);
+        POINT GetSpacing(IntPtr point);
+        void GetDefaultSpacing();
+        [PreserveSig] int GetAutoArrange();
+        void SelectItem();
+        void SelectAndPositionItems(uint count, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] pidls,
+            [MarshalAs(UnmanagedType.LPArray)] POINT[] points, uint flags);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern string SHGetNameFromIDList(IntPtr pidl, uint sigdn);
+
+    static IFolderView View()
+    {
+        object windows = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+        object[] args = { 0, null, 8 /* SWC_DESKTOP */, 0, 1 /* SWFO_NEEDDISPATCH */ };
+        var byRef = new System.Reflection.ParameterModifier(5);
+        byRef[0] = byRef[1] = byRef[3] = true;
+        object desktop = windows.GetType().InvokeMember("FindWindowSW", System.Reflection.BindingFlags.InvokeMethod,
+            null, windows, args, new[] { byRef }, null, null);
+        Guid service = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
+        Guid iid = typeof(IShellBrowser).GUID;
+        var browser = (IShellBrowser)((IServiceProvider)desktop).QueryService(ref service, ref iid);
+        return (IFolderView)browser.QueryActiveShellView();
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+
+    // The list control that draws the desktop icons.
+    public static IntPtr List()
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) =>
+        {
+            IntPtr v = FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null);
+            if (v != IntPtr.Zero) found = FindWindowEx(v, IntPtr.Zero, "SysListView32", null);
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public class Icon { public string Path; public int X, Y; }
+
+    public static List<Icon> Icons()
+    {
+        IFolderView view = View();
+        var result = new List<Icon>();
+        int count = view.ItemCount(2 /* SVGIO_ALLVIEW */);
+        for (int i = 0; i < count; i++)
+        {
+            IntPtr pidl = view.Item(i);
+            POINT p = view.GetItemPosition(pidl);
+            result.Add(new Icon { Path = SHGetNameFromIDList(pidl, 0x80028000 /* full parsing path */), X = p.x, Y = p.y });
+            Marshal.FreeCoTaskMem(pidl);
+        }
+        return result;
+    }
+
+    public static bool AutoArrange() { return View().GetAutoArrange() == 0; }
+
+    public static bool Move(string path, int x, int y)
+    {
+        IFolderView view = View();
+        int count = view.ItemCount(2);
+        for (int i = 0; i < count; i++)
+        {
+            IntPtr pidl = view.Item(i);
+            bool match = string.Equals(SHGetNameFromIDList(pidl, 0x80028000), path, StringComparison.OrdinalIgnoreCase);
+            if (match) view.SelectAndPositionItems(1, new[] { pidl }, new[] { new POINT { x = x, y = y } }, 0x80 /* SVSI_POSITIONITEM */);
+            Marshal.FreeCoTaskMem(pidl);
+            if (match) return true;
+        }
+        return false;
+    }
+}
