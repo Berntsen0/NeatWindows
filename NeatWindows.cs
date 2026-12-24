@@ -53,6 +53,7 @@ namespace NeatWindows
         public Dictionary<string, string> ids { get; set; }   // file IDs, to find moved files again
 
         public Look look { get; set; }
+        public TaskbarOptions taskbar { get; set; }
 
         public static Config Load(string path)
         {
@@ -67,6 +68,7 @@ namespace NeatWindows
             if (c.holdMs < 0) c.holdMs = 0;
             c.ids = new Dictionary<string, string>(c.ids ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
             c.look = (c.look ?? new Look()).Check();
+            c.taskbar = (c.taskbar ?? new TaskbarOptions()).Check();
             c.folders.RemoveAll(f => f == null);
             c.hidden.RemoveAll(h => string.IsNullOrEmpty(h));
             var seen = new HashSet<string>();
@@ -140,6 +142,7 @@ namespace NeatWindows
             b.Append("  \"visibleSeconds\": " + js.Serialize(visibleSeconds) + ",\r\n");
             b.Append("  \"realIcons\": " + js.Serialize(realIcons) + ",\r\n");
             b.Append("  \"look\": " + js.Serialize((look ?? new Look()).Check()) + ",\r\n");
+            b.Append("  \"taskbar\": " + js.Serialize((taskbar ?? new TaskbarOptions()).Check()) + ",\r\n");
             b.Append("  \"hidden\": " + js.Serialize(hidden) + ",\r\n");
             b.Append("  \"ids\": " + js.Serialize(ids ?? new Dictionary<string, string>()) + ",\r\n");
             b.Append("  \"folders\": [\r\n");
@@ -216,7 +219,9 @@ namespace NeatWindows
         readonly List<Tile> tiles = new List<Tile>();
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(10) };
         readonly Stopwatch clock = Stopwatch.StartNew();
-        Forms.NotifyIcon tray;
+        Forms.NotifyIcon tray, panelIcon;
+        QuickPanel panel;
+        long nextTaskbar;
         FolderView view;
         SettingsWindow settings;
         readonly DispatcherTimer saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -349,7 +354,8 @@ namespace NeatWindows
             foreach (Folder f in config.folders) AddTile(f);
             Shortcuts.Clean(config);
             // Only for the normal config, so test copies leave the menu alone.
-            if (Path.GetDirectoryName(configPath) + "\\" == AppDomain.CurrentDomain.BaseDirectory) Shortcuts.WriteSendTo(true);
+            if (IsNormalConfig) Shortcuts.WriteSendTo(true);
+            ApplyTaskbar();
             // If the file was edited again since it was read, leave it: it is reloaded in a second.
             if (!File.Exists(configPath) || File.GetLastWriteTimeUtc(configPath) == configWritten) Save();
             if (settings != null) settings.Reload();
@@ -358,6 +364,56 @@ namespace NeatWindows
         // ---- For the settings window. Read Config again each time: it is replaced when the file is edited.
 
         public Config Config { get { return config; } }
+
+        bool IsNormalConfig { get { return Path.GetDirectoryName(configPath) + "\\" == AppDomain.CurrentDomain.BaseDirectory; } }
+
+        // Call after changing Config.taskbar.
+        public void ApplyTaskbar()
+        {
+            config.taskbar.Check();
+            if (IsNormalConfig) Taskbar.Apply(config.taskbar.style);
+            if (IsNormalConfig && config.taskbar.lockedLayout != 0) KeyboardLock.Start();
+            if (config.taskbar.panel && panelIcon == null)
+            {
+                panelIcon = new Forms.NotifyIcon { Icon = AppIcon.Panel(Forms.SystemInformation.SmallIconSize.Width), Text = "Quick panel", Visible = true };
+                panelIcon.MouseUp += delegate { OpenPanel(); };
+            }
+            else if (!config.taskbar.panel && panelIcon != null)
+            {
+                panelIcon.Dispose();
+                panelIcon = null;
+            }
+        }
+
+        // 0 unlocks.
+        public void LockKeyboard(long layout)
+        {
+            if (!IsNormalConfig) return;
+            TaskbarOptions o = config.taskbar;
+            if (layout != 0)
+            {
+                if (o.shortcutsBefore == null) o.shortcutsBefore = KeyboardLock.ReadShortcuts();
+                o.lockedLayout = layout;
+                Save();   // before changing them, so that the old ones are never lost
+                KeyboardLock.Start();
+            }
+            else
+            {
+                KeyboardLock.Stop(o.shortcutsBefore);
+                o.lockedLayout = 0;
+                o.shortcutsBefore = null;
+                Save();
+            }
+        }
+
+        public void OpenPanel()
+        {
+            if (panel != null) return;
+            panel = new QuickPanel(this);
+            panel.Closed += delegate { panel = null; };
+            panel.Show();
+            panel.Activate();
+        }
 
         // Opens the settings, on the page of one folder unless it is null.
         public void OpenSettings(Folder folder)
@@ -473,11 +529,21 @@ namespace NeatWindows
                     try { Shortcuts.SetVisible(f, true); }
                     catch (Exception) { }
             tray.Dispose();
+            if (panelIcon != null) panelIcon.Dispose();
+            Taskbar.Restore();
+            if (IsNormalConfig && config.taskbar.lockedLayout != 0) KeyboardLock.Stop(config.taskbar.shortcutsBefore);
         }
 
         void Tick()
         {
             long now = clock.ElapsedMilliseconds;
+            if (now >= nextTaskbar)
+            {
+                nextTaskbar = now + 100;
+                if (panelIcon != null) QuickPanel.Watch();
+                if (IsNormalConfig && config.taskbar.style != "normal") Taskbar.Apply(config.taskbar.style);
+            }
+            if (IsNormalConfig && config.taskbar.lockedLayout != 0) KeyboardLock.Keep(new IntPtr(config.taskbar.lockedLayout));
             bool held = keys.All(k => (Native.GetAsyncKeyState(k) & 0x8000) != 0);
             if (!held) { heldSince = -1; blocked = byHotkey = false; }
             else
@@ -587,6 +653,7 @@ namespace NeatWindows
             if (message.Length == 1 && message[0] == "--restore") { RestoreAll(); return; }
             if (message.Length == 1 && message[0] == "--exit") { Application.Current.Shutdown(); return; }
             if (message.Length == 1 && message[0] == "--settings") { OpenSettings(null); return; }
+            if (message.Length == 1 && message[0] == "--panel") { OpenPanel(); return; }
             if (view == null && !dialogOpen) ReloadIfEdited();
             if (message.Length > 1 && message[0] == "--new") { NewFolderFrom(message.Skip(1).ToList()); return; }
             if (message.Length < 2 || message[0] != "--folder") return;
