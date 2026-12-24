@@ -1,7 +1,8 @@
 // The opened folder: a small panel on the desktop beside the folder's icon, as a grid or a list.
 // The rest of the screen is left alone, so a live wallpaper keeps moving. The apps work like icons
 // on the desktop: click selects, double-click opens, dragging sorts them, moves them to another
-// folder or takes them out, Delete deletes. Typing searches.
+// folder or takes them out, Delete deletes. Typing searches. It can also fill the screen, with
+// everything behind it blurred.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -43,7 +44,13 @@ namespace NeatWindows
         readonly bool motion = SystemParameters.ClientAreaAnimation;
 
         readonly Grid root = new Grid();
+        readonly ScaleTransform zoom = new ScaleTransform();          // for opening, closing and full screen
         readonly TranslateTransform slide = new TranslateTransform();
+        readonly ScaleTransform settle = new ScaleTransform();        // the panel, into and out of full screen
+        // Behind a full-screen folder. A little too large, so that the soft edges of the blur are cut off.
+        readonly Image backdrop = new Image { Stretch = Stretch.Fill, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+            RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1.07, 1.07) };
+        bool switching;                                // between the small panel and full screen
         readonly Grid shade = new Grid();
         readonly Border panel = new Border();
         readonly Grid inside = new Grid();
@@ -57,7 +64,12 @@ namespace NeatWindows
         readonly TextBlock count = new TextBlock();
         readonly TextBox search = new TextBox();
         readonly TextBlock empty = new TextBlock();
-        Button viewButton;
+        Button viewButton, fullButton;
+        DockPanel stack;                                // the strip, the header and the apps
+        Rectangle strip;                                // the folder's colour along the top
+        readonly List<Border> grips = new List<Border>();
+        bool Full;                                      // over the whole screen; every opening starts small
+        bool emptyPress;                                // a click that closes a full-screen folder
 
         readonly List<Cell> cells = new List<Cell>();  // all apps, in the folder's own order
         List<Cell> shown = new List<Cell>();           // the ones on screen, sorted and filtered
@@ -145,6 +157,8 @@ namespace NeatWindows
 
         bool IsList { get { return Look.OneOf(Look.Views, folder.view ?? Theme.Look.view) == "list"; } }
         string Sorting { get { return Look.OneOf(Look.Sorts, folder.sort); } }
+        double Margins { get { return Full ? 0 : Edge; } }
+        static double SideOf(double width) { return Math.Round(width * 0.08); }
         bool CanReorder { get { return Sorting == "manual" && search.Text.Length == 0; } }
 
         // ---- Sizes and places --------------------------------------------------------
@@ -230,11 +244,19 @@ namespace NeatWindows
             return new Rect(area.Left / scale, area.Top / scale, area.Width / scale, area.Height / scale);
         }
 
-        Size PanelNow { get { return new Size(Width - 2 * Edge, Height - 2 * Edge); } }
+        Size PanelNow { get { return new Size(Width - 2 * Margins, Height - 2 * Margins); } }
 
         // Sizes and places the window for the apps it has now.
         void Arrange()
         {
+            if (Full)
+            {
+                var all = Monitor();
+                Left = all.Left / scale;
+                Top = all.Top / scale;
+                SetSize(new Size(all.Width / scale, all.Height / scale));
+                return;
+            }
             Size size = PanelSize(cells.Count, IsList, cellW, cellH, work.Size, new Size(Math.Max(0, folder.width), Math.Max(0, folder.height)));
             // The closed folder, around the middle of its picture.
             double icon = Theme.Look.tileSize, wide = Math.Max(92, icon + 20);
@@ -249,10 +271,12 @@ namespace NeatWindows
 
         void SetSize(Size size)
         {
-            Width = size.Width + 2 * Edge;
-            Height = size.Height + 2 * Edge;
-            content.Width = size.Width - ExtraW;
-            title.MaxWidth = Math.Max(60, size.Width - 350);
+            Width = size.Width + 2 * Margins;
+            Height = size.Height + 2 * Margins;
+            double side = Full ? SideOf(size.Width) : 0;
+            stack.Margin = new Thickness(side, Full ? Math.Round(size.Height * 0.05) : 0, side, Full ? Math.Round(size.Height * 0.04) : 0);
+            content.Width = size.Width - ExtraW - 2 * side;
+            title.MaxWidth = Math.Max(60, size.Width - 2 * side - 380);
             Layout(false);
         }
 
@@ -263,14 +287,12 @@ namespace NeatWindows
 
         void Build()
         {
-            double r = Theme.Look.corner;
-
             // The shadow has its own element, behind the panel and cut away under it, so that the
             // panel stays as see-through as chosen and scrolling does not redraw the shadow.
             shade.Children.Add(new Border
             {
                 Margin = new Thickness(Edge),
-                CornerRadius = new CornerRadius(r),
+                CornerRadius = new CornerRadius(Theme.Look.corner),
                 Background = Theme.Solid,
                 Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Direction = 270, Opacity = 0.35 }
             });
@@ -278,23 +300,20 @@ namespace NeatWindows
             {
                 Rect all = new Rect(shade.RenderSize);
                 Rect hole = new Rect(Edge, Edge, Math.Max(0, all.Width - 2 * Edge), Math.Max(0, all.Height - 2 * Edge));
+                double r = Theme.Look.corner;
                 shade.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(all), new RectangleGeometry(hole, r, r));
             };
 
-            panel.Margin = new Thickness(Edge);
-            panel.Background = Theme.Panel;
             panel.BorderBrush = Theme.Line;
-            panel.BorderThickness = new Thickness(1);
-            panel.CornerRadius = new CornerRadius(r);
             panel.Child = inside;
             inside.SizeChanged += delegate
             {
-                double inner = Math.Max(0, r - 1);
+                double inner = Full ? 0 : Math.Max(0, Theme.Look.corner - 1);
                 inside.Clip = new RectangleGeometry(new Rect(inside.RenderSize), inner, inner);
             };
 
-            DockPanel stack = new DockPanel();
-            Rectangle strip = new Rectangle { Height = StripH, Fill = Theme.Accent(folder) };
+            stack = new DockPanel();
+            strip = new Rectangle { Height = StripH, Fill = Theme.Accent(folder) };
             DockPanel.SetDock(strip, Dock.Top);
             stack.Children.Add(strip);
             BuildHeader();
@@ -330,15 +349,148 @@ namespace NeatWindows
             inside.Children.Add(stack);
             inside.Children.Add(overlay);
 
+            panel.RenderTransform = settle;
+            panel.RenderTransformOrigin = new Point(0.5, 0.5);
+            root.ClipToBounds = true;
+            root.Children.Add(backdrop);
             root.Children.Add(shade);
             root.Children.Add(panel);
             AddGrip(true, false, Cursors.SizeWE);
             AddGrip(false, true, Cursors.SizeNS);
             AddGrip(true, true, Cursors.SizeNWSE);
-            root.RenderTransform = slide;
+            var moves = new TransformGroup();
+            moves.Children.Add(zoom);
+            moves.Children.Add(slide);
+            root.RenderTransform = moves;
             root.Focusable = true;
             root.FocusVisualStyle = null;
+            Dress();
         }
+
+        // The looks that differ between the small panel and the full screen.
+        void Dress()
+        {
+            shade.Visibility = strip.Visibility = Full ? Visibility.Hidden : Visibility.Visible;
+            foreach (Border grip in grips) grip.Visibility = Full ? Visibility.Collapsed : Visibility.Visible;
+            panel.Margin = new Thickness(Margins);
+            // Full screen: only a light tint over the blurred picture.
+            panel.Background = Full ? Theme.Frozen(Theme.Alpha(((SolidColorBrush)Theme.Solid).Color, 140)) : Theme.Panel;
+            panel.BorderThickness = new Thickness(Full ? 0 : 1);
+            panel.CornerRadius = new CornerRadius(Full ? 0 : Theme.Look.corner);
+            ((TextBlock)fullButton.Content).Text = Full ? "\uE73F" : "\uE740";
+            fullButton.ToolTip = Full ? "Leave full screen (F11)" : "Full screen (F11)";
+        }
+
+        // Full screen: the old picture fades out, then a blurred picture of the screen fades in
+        // while the apps settle into place. Back again the same way round.
+        void SwitchFull()
+        {
+            if (closing || switching || mode != Drags.None) return;
+            switching = true;
+            StopScrolling();
+            EndRename(true);
+            root.IsHitTestVisible = false;
+            if (Full)
+            {
+                Scale(1, 1.08, 160);
+                Fade(0, 160);
+            }
+            else Fade(0, 90);
+            // A moment longer than the fade, so that it is off the screen before the picture is taken.
+            After(FadeMs == 0 ? 60 : Full ? 180 : 100, () =>
+            {
+                Full = !Full;
+                moved = false;   // back beside its icon
+                backdrop.Source = Full ? Snapshot() : null;
+                backdrop.Visibility = Full ? Visibility.Visible : Visibility.Collapsed;
+                Dress();
+                zoom.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                zoom.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                zoom.ScaleX = zoom.ScaleY = 1;
+                DesktopLayer.Raise(this, Full);
+                Arrange();
+                LoadIcons();
+                // Once the window has its new size.
+                After(20, () =>
+                {
+                    switching = false;
+                    root.IsHitTestVisible = true;
+                    if (Full)
+                    {
+                        Scale(1.12, 1, 380);
+                        Fade(1, 260);
+                    }
+                    else if (FadeMs == 0) Fade(1, 0);
+                    else Appear(new Point(Width / 2, Height / 2), 0.85, 0.85, 0, 0);
+                });
+            });
+        }
+
+        // The panel alone, around its middle: the blurred background stays where it is.
+        void Scale(double from, double to, int ms)
+        {
+            if (FadeMs == 0) return;
+            var a = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut } };
+            settle.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+            settle.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+        }
+
+        void Fade(double to, int ms)
+        {
+            root.BeginAnimation(OpacityProperty, Ease(to, FadeMs == 0 ? 0 : ms));
+        }
+
+        void After(int ms, Action what)
+        {
+            var timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(ms) };
+            timer.Tick += delegate { timer.Stop(); if (!closing) what(); };
+            timer.Start();
+        }
+
+        // The monitor the folder is on, the taskbar included.
+        System.Drawing.Rectangle Monitor()
+        {
+            return Forms.Screen.FromPoint(new System.Drawing.Point((int)((work.Left + work.Width / 2) * scale), (int)((work.Top + work.Height / 2) * scale))).Bounds;
+        }
+
+        // What is on the monitor now, small and blurred. Stretched over it, it looks blurred all over.
+        ImageSource Snapshot()
+        {
+            var all = Monitor();
+            int w = Math.Max(1, all.Width / 8), h = Math.Max(1, all.Height / 8);
+            try
+            {
+                using (var screen = new System.Drawing.Bitmap(all.Width, all.Height))
+                using (var small = new System.Drawing.Bitmap(w, h))
+                {
+                    using (var g = System.Drawing.Graphics.FromImage(screen)) g.CopyFromScreen(all.Location, System.Drawing.Point.Empty, all.Size);
+                    using (var g = System.Drawing.Graphics.FromImage(small))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                        g.DrawImage(screen, 0, 0, w, h);
+                    }
+                    IntPtr bitmap = small.GetHbitmap();
+                    try
+                    {
+                        var image = new Image
+                        {
+                            Source = Imaging.CreateBitmapSourceFromHBitmap(bitmap, IntPtr.Zero, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions()),
+                            Effect = new BlurEffect { Radius = 7 }
+                        };
+                        image.Measure(new Size(w, h));
+                        image.Arrange(new Rect(0, 0, w, h));
+                        var blurred = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                        blurred.Render(image);
+                        blurred.Freeze();
+                        return blurred;
+                    }
+                    finally { DeleteObject(bitmap); }
+                }
+            }
+            catch (System.ComponentModel.Win32Exception) { return null; }   // the screen is locked: the tint alone
+        }
+
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr thing);
 
         void BuildHeader()
         {
@@ -351,7 +503,7 @@ namespace NeatWindows
                 e.Handled = true;
                 EndRename(true);
                 FocusPanel();
-                if (closing || e.LeftButton != MouseButtonState.Pressed) return;
+                if (Full || closing || e.LeftButton != MouseButtonState.Pressed) return;
                 double x = Left, y = Top;
                 DragMove();
                 if (Left == x && Top == y) return;
@@ -368,6 +520,7 @@ namespace NeatWindows
             Button sort = Flat("\uE8CB", "Sort", "sort", null);
             sort.Click += delegate { Open(SortMenu(), sort); };
             viewButton = Flat("", "", "view", SwitchView);
+            fullButton = Flat("", "", "full", SwitchFull);
 
             search.Background = Brushes.Transparent;
             search.BorderThickness = new Thickness(0);
@@ -396,7 +549,7 @@ namespace NeatWindows
             Border box = new Border { Width = 120, Height = 28, CornerRadius = new CornerRadius(6), Background = Theme.Raised, Margin = new Thickness(8, 0, 4, 0), Child = field };
             box.MouseLeftButtonDown += (s, e) => { e.Handled = true; EndRename(true); search.Focus(); };
 
-            foreach (FrameworkElement e in new FrameworkElement[] { more, add, sort, viewButton, box })
+            foreach (FrameworkElement e in new FrameworkElement[] { more, fullButton, add, sort, viewButton, box })
             {
                 DockPanel.SetDock(e, Dock.Right);
                 header.Children.Add(e);
@@ -529,6 +682,7 @@ namespace NeatWindows
                 mode = Drags.Resize;
                 CaptureMouse();
             };
+            grips.Add(grip);
             root.Children.Add(grip);
         }
 
@@ -910,6 +1064,8 @@ namespace NeatWindows
             bool list = IsList;
             double width = Math.Max(1, content.Width);
             columns = ColumnsIn(width, list, cellW);
+            // Full screen has room for more columns of a list, and a few apps belong in the middle.
+            if (Full) columns = list ? Math.Max(1, (int)(width / (ListColumn + 40))) : Math.Max(1, Math.Min(columns, shown.Count));
             double w = list ? Math.Floor(width / columns) : cellW;
             left = list ? 0 : Math.Max(0, Math.Floor((width - columns * cellW) / 2));
             foreach (Cell c in cells) c.Visibility = shown.Contains(c) ? Visibility.Visible : Visibility.Hidden;
@@ -1015,28 +1171,39 @@ namespace NeatWindows
 
         int FadeMs { get { return motion ? Theme.Look.fadeMs : 0; } }
 
-        // A few units towards the folder's icon, where it comes from and goes back to.
-        Vector Towards()
+        int ZoomMs { get { return FadeMs * 3 / 2; } }
+
+        // The point of the window nearest to the folder's icon. Never outside the window, which
+        // would cut the panel off while it grows.
+        Point IconSide()
         {
-            double dx = origin.X - (Left + Width / 2), dy = origin.Y - (Top + Height / 2);
-            if (Math.Abs(dx) / Width > Math.Abs(dy) / Height) return new Vector(Math.Sign(dx) * 10, 0);
-            return new Vector(0, Math.Sign(dy) * 10);
+            return new Point(Math.Max(0, Math.Min(Width, origin.X - Left)), Math.Max(0, Math.Min(Height, origin.Y - Top)));
         }
 
-        void AnimateOpen()
+        // Fades in while growing and moving from the given shape into its own.
+        void Appear(Point centre, double scaleX, double scaleY, double dx, double dy)
         {
             if (closing || FadeMs == 0) return;
-            Vector from = Towards();
-            var x = Ease(0, FadeMs);
-            var y = Ease(0, FadeMs);
+            zoom.CenterX = centre.X;
+            zoom.CenterY = centre.Y;
+            Run(zoom, ScaleTransform.ScaleXProperty, scaleX, 1);
+            Run(zoom, ScaleTransform.ScaleYProperty, scaleY, 1);
+            Run(slide, TranslateTransform.XProperty, dx, 0);
+            Run(slide, TranslateTransform.YProperty, dy, 0);
             var fade = Ease(1, FadeMs);
-            x.From = from.X;
-            y.From = from.Y;
             fade.From = 0;
-            slide.BeginAnimation(TranslateTransform.XProperty, x);
-            slide.BeginAnimation(TranslateTransform.YProperty, y);
             root.BeginAnimation(OpacityProperty, fade);
         }
+
+        void Run(Animatable what, DependencyProperty property, double from, double to)
+        {
+            var a = Ease(to, ZoomMs);
+            a.From = from;
+            what.BeginAnimation(property, a);
+        }
+
+        // Out of the folder's icon.
+        void AnimateOpen() { Appear(IconSide(), 0.4, 0.4, 0, 0); }
 
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
@@ -1057,9 +1224,16 @@ namespace NeatWindows
             loading++;
             root.IsHitTestVisible = false;
             if (FadeMs == 0 || !rendered) { Finish(); return; }
-            Vector to = Towards();
-            slide.BeginAnimation(TranslateTransform.XProperty, Ease(to.X, FadeMs));
-            slide.BeginAnimation(TranslateTransform.YProperty, Ease(to.Y, FadeMs));
+            // Back the way it came. In full screen only the panel moves, or the background would show its edges.
+            if (Full) Scale(1, 1.06, FadeMs * 3);
+            else
+            {
+                Point centre = IconSide();
+                zoom.CenterX = centre.X;
+                zoom.CenterY = centre.Y;
+                zoom.BeginAnimation(ScaleTransform.ScaleXProperty, Ease(0.7, FadeMs));
+                zoom.BeginAnimation(ScaleTransform.ScaleYProperty, Ease(0.7, FadeMs));
+            }
             var fade = Ease(0, FadeMs);
             fade.Completed += delegate { Finish(); };
             root.BeginAnimation(OpacityProperty, fade);
@@ -1089,15 +1263,23 @@ namespace NeatWindows
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
+            bool close = Full && Idle;
             EndRename(true);
             FocusPanel();   // ends the renaming of a file
+            // Around the apps of a full-screen folder is "outside" it.
+            if (close) Dismiss();
+            else if (Full) SelectOnly(null);
         }
+
+        // Nothing is going on that a click on empty space would first end.
+        bool Idle { get { return !renaming && selected.Count == 0 && search.Text.Length == 0 && !cells.Any(c => c.IsRenaming); } }
 
         void StartBand(MouseButtonEventArgs e)
         {
             // Not on the scroll bar.
             if (closing || mode != Drags.None || e.GetPosition(scroll).X > content.Width) return;
             e.Handled = true;
+            emptyPress = Full && Idle;
             EndRename(true);
             FocusPanel();
             if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) SelectOnly(null);
@@ -1142,13 +1324,15 @@ namespace NeatWindows
         {
             Drags was = mode;
             Cell clicked = pressed;
+            bool away = was == Drags.Band && emptyPress && band.Visibility != Visibility.Visible;
             if (was == Drags.Drag) { Release(e.GetPosition(this)); return; }
             mode = Drags.None;
             pressed = null;
             band.Visibility = Visibility.Collapsed;
             edgeTimer.Stop();
             ReleaseMouseCapture();
-            if (was == Drags.Press && clicked != null)
+            if (away) Dismiss();
+            else if (was == Drags.Press && clicked != null)
             {
                 // A plain click on one of several selected apps leaves only that one selected.
                 if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0) SelectOnly(clicked);
@@ -1221,6 +1405,7 @@ namespace NeatWindows
                 else Dismiss();
             }
             else if (mode != Drags.None) return;
+            else if (e.Key == Key.F11) SwitchFull();
             else if (e.Key == Key.Enter)
             {
                 List<Cell> chosen = Chosen();
