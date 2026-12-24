@@ -23,7 +23,7 @@ using Forms = System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("NeatWindows")]
 [assembly: System.Reflection.AssemblyProduct("NeatWindows")]
-[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
 
 namespace NeatWindows
 {
@@ -55,13 +55,16 @@ namespace NeatWindows
 
         public Look look { get; set; }
         public TaskbarOptions taskbar { get; set; }
+        public List<Widget> widgets { get; set; }
+        public List<Widget> presets { get; set; }     // the user's own, each with a name
 
         public Config() { doubleClick = true; }      // on unless the file says otherwise
 
         public static Config Load(string path)
         {
             Config c = File.Exists(path)
-                ? new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(path))
+                // No limit on length: the default one would make a file with long notes unreadable.
+                ? new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Config>(File.ReadAllText(path))
                 : CreateDefault();
             if (c == null) throw new InvalidDataException("The file is empty.");
             if (c.hotkey == null || c.hotkey.Count == 0) c.hotkey = DefaultHotkey();
@@ -73,6 +76,17 @@ namespace NeatWindows
             c.look = (c.look ?? new Look()).Check();
             c.taskbar = (c.taskbar ?? new TaskbarOptions()).Check();
             c.folders.RemoveAll(f => f == null);
+            if (c.widgets == null) c.widgets = new List<Widget>();
+            c.widgets.RemoveAll(w => w == null);
+            var widgetIds = new HashSet<string>();
+            foreach (Widget w in c.widgets)
+            {
+                w.Check();
+                while (!widgetIds.Add(w.id)) w.id = NewId();
+            }
+            if (c.presets == null) c.presets = new List<Widget>();
+            c.presets.RemoveAll(w => w == null);
+            foreach (Widget w in c.presets) w.Check();
             c.hidden.RemoveAll(h => string.IsNullOrWhiteSpace(h));
             foreach (string blank in c.ids.Keys.Where(string.IsNullOrWhiteSpace).ToList()) c.ids.Remove(blank);
             var seen = new HashSet<string>();
@@ -138,7 +152,7 @@ namespace NeatWindows
 
         public void Save(string path)
         {
-            JavaScriptSerializer js = new JavaScriptSerializer();
+            JavaScriptSerializer js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
             StringBuilder b = new StringBuilder();
             b.Append("{\r\n");
             b.Append("  \"hotkey\": " + js.Serialize(hotkey) + ",\r\n");
@@ -150,14 +164,30 @@ namespace NeatWindows
             b.Append("  \"taskbar\": " + js.Serialize((taskbar ?? new TaskbarOptions()).Check()) + ",\r\n");
             b.Append("  \"hidden\": " + js.Serialize(hidden) + ",\r\n");
             b.Append("  \"ids\": " + js.Serialize(ids ?? new Dictionary<string, string>()) + ",\r\n");
+            b.Append("  \"widgets\": [\r\n");
+            var all = widgets ?? new List<Widget>();
+            if (all.Count > 0) b.Append(string.Join(",\r\n", all.Select(w => "    " + js.Serialize(w)).ToArray()) + "\r\n");
+            b.Append("  ],\r\n");
+            b.Append("  \"presets\": " + js.Serialize(presets ?? new List<Widget>()) + ",\r\n");
             b.Append("  \"folders\": [\r\n");
             b.Append(string.Join(",\r\n", folders.Select(f => "    " + js.Serialize(f)).ToArray()));
             b.Append("\r\n  ]\r\n}\r\n");
             // This file is the only record of what is hidden, so never leave it half written.
             string temp = path + ".tmp";
             File.WriteAllText(temp, b.ToString());
-            if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
-            else File.Move(temp, path);
+            // Another program reading the file at this instant makes it fail, so try for half a second.
+            for (int attempt = 0; ; attempt++)
+                try
+                {
+                    if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
+                    else File.Move(temp, path);
+                    return;
+                }
+                catch (IOException)
+                {
+                    if (attempt == 25) throw;
+                    Thread.Sleep(20);
+                }
         }
     }
 
@@ -230,6 +260,7 @@ namespace NeatWindows
         long nextTaskbar;
         FolderView view;
         SettingsWindow settings;
+        readonly WidgetHost widgets;
         readonly DispatcherTimer saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         bool visible, dialogOpen;
         bool byHotkey;         // revealed by the press that is still going on
@@ -240,6 +271,7 @@ namespace NeatWindows
         {
             this.configPath = configPath;
             Shortcuts.ConfigPath = configPath;
+            widgets = new WidgetHost(this);
             CreateTray();
             mouse = new MouseWatch(ShowDesktopMenu, Pressed);
             bool isNew = !File.Exists(configPath);
@@ -263,6 +295,7 @@ namespace NeatWindows
             {
                 if (view != null) view.Dismiss();
                 foreach (Tile t in tiles) t.ToSavedPlace();
+                widgets.ToSavedPlaces();
             }));
         }
 
@@ -276,6 +309,7 @@ namespace NeatWindows
                 Theme.Use(config.look);
                 if (Theme.Dark == was) return;
                 foreach (Tile t in tiles) t.Restyle();
+                widgets.Restyle();
                 if (settings != null) settings.Reload();
             }));
         }
@@ -319,6 +353,9 @@ namespace NeatWindows
                 Config next = Config.Load(backup);
                 next.hidden.Clear();   // what is hidden now counts, and Apply adds that
                 Save();
+                // The one from the time before is kept too.
+                Directory.CreateDirectory(BackupDir);
+                if (File.Exists(BackupFile("before-restore"))) File.Copy(BackupFile("before-restore"), BackupFile("before-restore-2"), true);
                 File.Copy(configPath, BackupFile("before-restore"), true);
                 if (view != null) view.Close();
                 foreach (Folder f in config.folders) Shortcuts.Delete(f);
@@ -359,6 +396,7 @@ namespace NeatWindows
             DesktopFiles.Reconcile(config);
             if (config.realIcons) foreach (Folder f in config.folders) Shortcuts.Write(f, false);
             foreach (Folder f in config.folders) AddTile(f);
+            widgets.Load();
             Shortcuts.Clean(config);
             // Only for the normal config, so test copies leave the menu alone.
             if (IsNormalConfig)
@@ -441,12 +479,37 @@ namespace NeatWindows
             Reveal();   // the folders stay up while the settings are open, to see what changes do
         }
 
+        // ---- Widgets
+
+        public WidgetHost Widgets { get { return widgets; } }
+
+        // Opens the settings on the widgets page, at one widget unless it is null.
+        public void OpenWidgetSettings(Widget widget)
+        {
+            OpenSettings(null);
+            settings.ShowWidget(widget);
+        }
+
+        // The places of the closed folders, so that widgets are not put on them.
+        public IEnumerable<Rect> FolderBoxes()
+        {
+            return tiles.Select(t => new Rect(t.Left, t.Top, t.Width, t.Height));
+        }
+
+        public void Log(string what)
+        {
+            try { File.AppendAllText(configPath + ".errors.log", DateTime.Now + " " + what + "\r\n"); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         // Call after changing Config.look or the colour, view or sorting of a folder.
         public void ApplyLook()
         {
             config.look.Check();
             Theme.Use(config.look);
             foreach (Tile t in tiles) t.Restyle();
+            widgets.Restyle();
             SaveSoon();
         }
 
@@ -509,6 +572,7 @@ namespace NeatWindows
             menu.MenuItems.Add(new Forms.MenuItem("Settings...", delegate { OpenSettings(null); }) { DefaultItem = true });
             menu.MenuItems.Add("Show folders", delegate { Reveal(); });
             menu.MenuItems.Add("New folder", delegate { NewFolder(); });
+            menu.MenuItems.Add("Add widget...", delegate { OpenWidgetSettings(null); });
             menu.MenuItems.Add("Open config file", delegate { Process.Start("notepad.exe", "\"" + configPath + "\""); });
             menu.MenuItems.Add("Restore all desktop icons", delegate { RestoreAll(); });
             var autostart = new Forms.MenuItem("Start with Windows") { Checked = Autostart.On };
@@ -535,6 +599,7 @@ namespace NeatWindows
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= ScreensChanged;
             mouse.Dispose();
             if (saveTimer.IsEnabled) Save();
+            widgets.Dispose();
             // While NeatWindows runs its shortcuts are hidden. Show them now, as a way back in.
             if (config.realIcons)
                 foreach (Folder f in config.folders)
@@ -554,6 +619,7 @@ namespace NeatWindows
                 nextTaskbar = now + 100;
                 if (panelIcon != null) QuickPanel.Watch();
                 if (IsNormalConfig && config.taskbar.style != "normal") Taskbar.Apply(config.taskbar.style);
+                widgets.StayOnDesktop();
             }
             if (IsNormalConfig && config.taskbar.lockedLayout != 0) KeyboardLock.Keep(new IntPtr(config.taskbar.lockedLayout));
             bool held = keys.All(k => (Native.GetAsyncKeyState(k) & 0x8000) != 0);
@@ -577,7 +643,7 @@ namespace NeatWindows
                 }
             }
 
-            if (now >= nextConfigCheck && view == null && !dialogOpen)
+            if (now >= nextConfigCheck && view == null && !dialogOpen && !widgets.Typing)
             {
                 nextConfigCheck = now + 1000;
                 ReloadIfEdited();
@@ -594,7 +660,7 @@ namespace NeatWindows
             if (desktopMenu == null && !DesktopLayer.Focused)
                 foreach (Tile t in tiles.Where(t => t.Selected)) t.Select(false);
             // The countdown does not run while the folders are being used.
-            bool inUse = view != null || dialogOpen || settings != null
+            bool inUse = view != null || dialogOpen || settings != null || widgets.InUse
                 || ((Native.GetAsyncKeyState(1) | Native.GetAsyncKeyState(2)) & 0x8000) != 0   // dragging
                 || tiles.Any(t => t.IsMouseOver || (t.ContextMenu != null && t.ContextMenu.IsOpen));
             if (inUse) KeepAlive();
@@ -635,14 +701,17 @@ namespace NeatWindows
             }
             visible = true;
             foreach (Tile t in tiles) t.FadeIn();
+            widgets.Follow();
             Later(FollowFiles);   // reads the disk, so not before the folders are on screen
         }
 
         void HideAll()
         {
             visible = false;
-            DesktopLayer.ReturnFocus();
+            // Not while the user types in a widget that stays.
+            if (!widgets.HasFocus) DesktopLayer.ReturnFocus();
             foreach (Tile t in tiles) t.FadeOut();
+            widgets.Follow();
             Later(FollowFiles);
         }
 
@@ -697,7 +766,7 @@ namespace NeatWindows
         // Puts each moved folder in a cell of its own, and remembers the places.
         public void EndDrag()
         {
-            var placed = tiles.Where(t => !dragged.ContainsKey(t)).Select(t => new Rect(t.Left, t.Top, t.Width, t.Height)).ToList();
+            var placed = tiles.Where(t => !dragged.ContainsKey(t)).Select(t => new Rect(t.Left, t.Top, t.Width, t.Height)).Concat(widgets.Boxes()).ToList();
             foreach (Tile t in dragged.Keys)
             {
                 var at = new Point(t.Left, t.Top);
@@ -779,6 +848,8 @@ namespace NeatWindows
             menu.Items.Add(Entry("\uE8F4", "New NeatWindows folder", () => NewFolder(at)));
             // With the desktop icons turned off, a new Windows folder could not be seen.
             if (!Band.Needed) menu.Items.Add(Entry("\uE8B7", "New folder", () => NewDirectory(at)));
+            // No submenu here: a press outside the menu's own box closes it, submenus included.
+            menu.Items.Add(Entry("\uE710", "Add widget...", () => OpenWidgetSettings(null)));
             menu.Items.Add(new Separator());
             menu.Items.Add(Entry("\uE7F4", "Display settings", () => Start("ms-settings:display")));
             menu.Items.Add(Entry("\uE771", "Personalise", () => Start("ms-settings:personalization")));
@@ -943,12 +1014,21 @@ namespace NeatWindows
         // Lets the user choose files and adds them. False if nothing was added.
         public bool Pick(Folder folder, Window window)
         {
-            if (dialogOpen) return false;
+            string[] files = PickFiles("Add apps to " + folder.name, "Apps and shortcuts|*.exe;*.lnk;*.url;*.bat|All files|*.*", window);
+            if (files == null || !config.folders.Contains(folder)) return false;   // removed in the meantime
+            AddApps(folder, files);
+            return true;
+        }
+
+        // The files the user chose, or null. The folders stay while they are asked.
+        public string[] PickFiles(string title, string filter, Window window = null)
+        {
+            if (dialogOpen) return null;
             dialogOpen = true;
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Add apps to " + folder.name,
-                Filter = "Apps and shortcuts|*.exe;*.lnk;*.url;*.bat|All files|*.*",
+                Title = title,
+                Filter = filter,
                 InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
                 Multiselect = true,
                 DereferenceLinks = false
@@ -957,9 +1037,7 @@ namespace NeatWindows
             try { picked = (window == null ? dialog.ShowDialog() : dialog.ShowDialog(window)) == true; }
             finally { dialogOpen = false; }
             KeepAlive();
-            if (!picked || !config.folders.Contains(folder)) return false;   // removed in the meantime
-            AddApps(folder, dialog.FileNames);
-            return true;
+            return picked ? dialog.FileNames : null;
         }
 
         public void AddApps(Folder folder, IEnumerable<string> paths)
@@ -995,7 +1073,8 @@ namespace NeatWindows
                     try { icon = Shortcuts.PutOnDesktop(app); }
                     catch (Exception ex) { Tell("No shortcut made for " + Icons.NameOf(app) + ": " + ex.Message); continue; }
                 }
-                PlaceWhenShown(icon, new System.Drawing.Point(dropPx.Value.X, dropPx.Value.Y + 100 * n++));
+                // Each one below the last, and none underneath a widget.
+                PlaceWhenShown(icon, widgets.Beside(new System.Drawing.Point(dropPx.Value.X, dropPx.Value.Y + 100 * n++)));
             }
             Save();
             Changed(folder);
@@ -1052,6 +1131,7 @@ namespace NeatWindows
             string target = Path.Combine(Path.GetDirectoryName(app), name + (Directory.Exists(app) ? "" : Path.GetExtension(app)));
             try { DesktopFiles.Move(config, app, target); }
             catch (Exception ex) { Tell("Not renamed: " + ex.Message); return null; }
+            widgets.Renamed(app, target);
             Save();
             foreach (Folder f in config.folders.Where(f => f.apps.Contains(target)).ToList()) Changed(f);
             return target;
@@ -1141,11 +1221,21 @@ namespace NeatWindows
 
         bool FolderNear(System.Drawing.Point px, int distance)
         {
+            if (widgets.Boxes().Any(b => Near(b, px, distance))) return true;
             return tiles.Any(t =>
             {
                 Point p = t.PointToScreen(Tile.PictureMiddle(Theme.Look));
                 return Math.Abs(p.X - px.X) < distance && Math.Abs(p.Y - px.Y) < distance;
             });
+        }
+
+        // Would a folder with its picture here lie on a widget? b is in WPF units.
+        static bool Near(Rect b, System.Drawing.Point px, int distance)
+        {
+            double scale;
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
+            b.Inflate(distance / 2.0 / scale, distance / 2.0 / scale);
+            return b.Contains(new Point(px.X / scale, px.Y / scale));
         }
 
         public void NewFolder() { NewFolder(Forms.Cursor.Position); }
