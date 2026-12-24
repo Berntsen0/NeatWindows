@@ -1,5 +1,5 @@
 // Tests for Naming.cs. Build from the root folder:
-// csc /out:agent-test\t.exe /r:System.Core.dll /r:Microsoft.CSharp.dll Naming.cs agent-test\NamingTest.cs
+// csc /out:agent-test\t.exe /r:System.dll /r:System.Core.dll /r:Microsoft.CSharp.dll Naming.cs agent-test\NamingTest.cs
 // "t.exe" runs the checks (fixtures go in %TEMP%); "t.exe list" reads the machine's Start Menu.
 using System;
 using System.Collections.Generic;
@@ -43,6 +43,18 @@ static class NamingTest
         return path;
     }
 
+    // A tiny program with the given version info; it is never run.
+    static string Program1(string name, string company, string product)
+    {
+        var options = new System.CodeDom.Compiler.CompilerParameters { GenerateExecutable = true, OutputAssembly = Path.Combine(dir, name) };
+        var result = new Microsoft.CSharp.CSharpCodeProvider().CompileAssemblyFromSource(options,
+            "[assembly: System.Reflection.AssemblyCompany(\"" + company + "\")]" +
+            "[assembly: System.Reflection.AssemblyProduct(\"" + product + "\")]" +
+            "class P { static void Main() { } }");
+        if (result.Errors.HasErrors) throw new Exception(result.Errors[0].ToString());
+        return options.OutputAssembly;
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -79,6 +91,10 @@ static class NamingTest
         Is("Games", "applaunch", Link("al.lnk", @"C:\nope\x.exe", "-applaunch 440"));
         Is("Utilities", "windows tools", Link("r.lnk", win + @"\regedit.exe", ""), win + @"\System32\services.msc", win + @"\System32\dxdiag.exe");
         Is("Folder", "unknown exe", @"C:\nope\zzz.exe");
+        // version info
+        Is("Games", "company name", Program1("zzz1.exe", "Electronic Arts", "Foo"));
+        Is("Office", "product name", Program1("zzz2.exe", "Someone", "LibreOffice"));
+        Is("Folder", "Microsoft alone says nothing", Program1("zzz3.exe", "Microsoft Corporation", "Foo"));
         // documents, directories
         Is("Documents", "documents", @"C:\nope\a.PDF", Put("b.docx", ""), Link("t.lnk", Put("c.txt", ""), ""));
         Is("Photos", "images", "a.jpg", "b.png");
