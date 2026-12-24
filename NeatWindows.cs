@@ -766,7 +766,7 @@ namespace NeatWindows
         static MenuItem Entry(string glyph, string header, Action action)
         {
             MenuItem item = Ui.Item(header, action);
-            item.Icon = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15 };
+            item.Icon = Menus.Symbol(glyph);
             return item;
         }
 

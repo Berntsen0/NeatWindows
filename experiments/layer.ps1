@@ -1,6 +1,6 @@
 # Folders stay on the desktop, beneath every app, and react only while the desktop is in use.
-# Also tests the Windows right-click menu. Uses the real mouse, its own config and files named "zz NW".
-param([ValidateSet('layer', 'menu')]$part = 'layer')   # run both, one after the other: they share the mouse
+# Also tests the right-click menu of files. Uses the real mouse, its own config and files named "zz NW".
+param([ValidateSet('layer', 'menu')]$part = 'layer', [ValidateSet('system', 'dark', 'light')]$theme = 'system')   # run both, one after the other: they share the mouse
 $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 . "$PSScriptRoot\desktop.ps1"
@@ -19,24 +19,16 @@ public static class In {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-  [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr m);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr m, uint i, StringBuilder s, int n, uint f);
-  [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr h, IntPtr m, uint i, out RC r);
-  [DllImport("user32.dll")] static extern IntPtr GetSubMenu(IntPtr m, int i);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, IntPtr e);
   public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
   public static uint At(int x, int y) { return Pid(WindowFromPoint(new PT { x=x, y=y })); }
-  static string Class(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
+  public static string Class(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
   public static List<IntPtr> Of(uint pid) { var l = new List<IntPtr>(); EnumWindows((h, x) => { if (Pid(h) == pid && IsWindowVisible(h)) l.Add(h); return true; }, IntPtr.Zero); return l; }
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
   public static bool Dialog(uint pid) { return Of(pid).Exists(h => Class(h) == "#32770"); }
-  public static IntPtr[] Menus(uint pid) { return Of(pid).FindAll(h => Class(h) == "#32768").ToArray(); }
-  static IntPtr Handle(IntPtr w) { return SendMessage(w, 0x1E1, IntPtr.Zero, IntPtr.Zero); }
-  public static string[] Items(IntPtr w) { var m = Handle(w); var l = new List<string>(); for (int i = 0; i < GetMenuItemCount(m); i++) { var s = new StringBuilder(200); GetMenuString(m, (uint)i, s, 200, 0x400); l.Add((GetSubMenu(m, i) != IntPtr.Zero ? "> " : "") + s.ToString().Replace("&", "")); } return l.ToArray(); }
-  public static int[] Middle(IntPtr w, int i) { RC r; GetMenuItemRect(IntPtr.Zero, Handle(w), (uint)i, out r); return new[] { (r.L + r.R) / 2, (r.T + r.B) / 2 }; }
 }
 "@
 [In]::SetProcessDPIAware() | Out-Null
@@ -56,15 +48,28 @@ function To($p) { [In]::SetCursorPos($p[0], $p[1]) | Out-Null; Start-Sleep -Mill
 function Click($p, $who, $down = 2, $up = 4) { To $p; $is = [In]::At($p[0], $p[1]); if ($is -ne $who) { throw "not clicking at $p`: $(Name $is) is there" }; [In]::mouse_event($down,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 40; [In]::mouse_event($up,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
 function Key($vk) { [In]::keybd_event($vk,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [In]::keybd_event($vk,0,2,[IntPtr]::Zero); Start-Sleep -Milliseconds 80 }
 function Shown { [In]::Of($app.Id).Count }
-function First { foreach ($n in 'zz NW doc.txt', 'q.txt', 'outside.txt') { try { return Get-App $n } catch { } }; throw 'no app in the panel' }
+function First { foreach ($n in 'zz NW my_doc.txt', 'zz NW doc.txt', 'q.txt', 'outside.txt') { try { return Get-App $n } catch { } }; throw 'no app in the panel' }
 function Gone { WaitFor { (Shown) -eq 0 } | Out-Null }
-function OpenMenu($p) { Click $p $app.Id 8 16; WaitFor { [In]::Menus($app.Id).Count -eq 1 } | Out-Null; Start-Sleep -Milliseconds 200; $script:menu = [In]::Menus($app.Id)[0]; $script:items = [In]::Items($script:menu) }
+# The right-click menu is drawn by the program itself, so it is read through UI Automation.
+$auto = [Windows.Automation.AutomationElement]
+$isMenu = New-Object Windows.Automation.PropertyCondition $auto::ControlTypeProperty, ([Windows.Automation.ControlType]::Menu)
+$isItem = New-Object Windows.Automation.PropertyCondition $auto::ControlTypeProperty, ([Windows.Automation.ControlType]::MenuItem)
+function Menu { foreach ($h in [In]::Of($app.Id)) { $m = $auto::FromHandle($h).FindFirst('Subtree', $isMenu); if ($m) { return $m } } }
+function Entries($of) { @($of.FindAll('Children', $isItem)) }
+function Names($list) { @($list | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
+function Middle($e) { $r = $e.Current.BoundingRectangle; @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
+function Entry($name, $of = $script:menu) { $e = @(Entries $of | Where-Object { $_.Current.Name -eq $name })[0]; if (-not $e) { throw "no entry '$name': $((Names (Entries $of)) -join ' | ')" }; $e }
+function HasSub($e) { @($e.GetSupportedPatterns() | Where-Object { $_.ProgrammaticName -like 'ExpandCollapse*' }).Count -gt 0 }
+function OpenMenu($p) { Click $p $app.Id 8 16; if (-not (WaitFor { [bool](Menu) })) { throw 'no menu' }; Start-Sleep -Milliseconds 350; $script:menu = Menu; $script:entries = Entries $script:menu; $script:items = Names $script:entries }
+function CloseMenu { foreach ($i in 1..3) { if (-not (Menu)) { break }; Key 27; Start-Sleep -Milliseconds 300 } }
+# Points at an entry and returns what its submenu then holds.
+function Sub($name) { $e = Entry $name; To (Middle $e); $script:subOf = $e; if (-not (WaitFor { (Names (Entries $script:subOf)).Count -gt 0 } 6000)) { return @() }; Start-Sleep -Milliseconds 250; Names (Entries $e) }
 # Colours of the wallpaper beside the folder, in a strip without icons or windows.
 function Wall { $b = New-Object Drawing.Bitmap 180, 160; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(500, 560, 0, 0, $b.Size); $g.Dispose(); for ($x = 0; $x -lt 180; $x += 6) { for ($y = 0; $y -lt 160; $y += 6) { $b.GetPixel($x, $y).ToArgb() } }; $b.Dispose() }
 function Shot($n) { $b = New-Object Drawing.Bitmap 1400, 1000; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(580, 220, 0, 0, $b.Size); $b.Save("$work\$n.png"); $g.Dispose(); $b.Dispose() }
 
-$doc = "$desk\zz NW doc.txt"; $outside = "$work\outside.txt"; 'x' | Set-Content $doc; 'x' | Set-Content $outside
-[IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; realIcons=$false; folders=@(@{ name='zz NW box'; x=700; y=500; apps=@($doc, $outside) }) } | ConvertTo-Json -Depth 5))
+$doc = "$desk\$(if ($part -eq 'menu') { 'zz NW my_doc.txt' } else { 'zz NW doc.txt' })"; $outside = "$work\outside.txt"; $second = "$desk\zz NW two.txt"; 'x' | Set-Content $doc; $link = "$work\tool.lnk"; if ($part -eq 'menu') { 'x' | Set-Content $second; $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link); $sc.TargetPath = "$env:WINDIR\System32\where.exe"; $sc.Save() }; 'x' | Set-Content $outside
+[IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; realIcons=$false; look=@{ theme=$theme }; folders=@(@{ name='zz NW box'; x=700; y=500; apps=@(@($doc, $outside) + @(if ($part -eq 'menu') { $second; $link })) }) } | ConvertTo-Json -Depth 5))
 # An ordinary window that covers the right half of the folder icon.
 $form = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'zz NW window'; `$f.StartPosition = 'Manual'; `$f.SetBounds(750, 450, 420, 420); [Windows.Forms.Application]::Run(`$f)"
 $free = @(720, 540); $covered = @(775, 540); $inForm = @(1000, 700)
@@ -113,45 +118,110 @@ try {
   }
   else {
 
-  # The Windows menu
+  # The menu of files
   Click @(400, 700) ([In]::At(400, 700)); Key 0x87; Click $free $app.Id; Click $free $app.Id; WaitFor { [bool](Get-Panel) } | Out-Null; Start-Sleep -Milliseconds 700
   OpenMenu (First); $mine = $items; "      desktop file: $($mine -join ' | ')"
   Check 'full menu for a desktop file' { $mine.Count -gt 10 }
-  $filled = $subs = 0; $last = 0
-  for ($i = 0; $i -lt $mine.Count; $i++) {
-    if ($mine[$i] -notlike '> *') { continue }
-    $subs++; To ([In]::Middle($menu, $i))
-    # The submenu of the entry before stays up for a moment, so wait for another one beside this entry.
-    $ok = WaitFor { $script:sub = @([In]::Menus($app.Id) | Where-Object { $_ -ne $menu })[0]; $script:text = [In]::Items($sub) -join ' | '; $sub -and $text -and $text -ne $last } 4000
-    if ($ok) { $filled++; $last = $text; "      $($mine[$i]): $text" } else { "      $($mine[$i]): NOTHING NEW" }
+  Check 'drawn by the program, not by Windows' { @([In]::Of($app.Id) | Where-Object { [In]::Class($_) -eq '#32768' }).Count -eq 0 }
+  Shot "root-$theme"
+  $subNames = @($entries | Where-Object { HasSub $_ } | ForEach-Object { $_.Current.Name })
+  $filled = 0; $sevenZip = @()
+  foreach ($name in $subNames) {
+    $in = @(Sub $name)
+    if ($in.Count) { $filled++; "      > ${name}: $($in -join ' | ')" } else { "      > ${name}: NOTHING" }
+    if ($name -eq '7-Zip') { $sevenZip = $in }
   }
-  Shot 'menu'
-  Check "submenus are filled ($filled of $subs)" { $subs -ge 3 -and $filled -eq $subs }
-  Key 27; Key 27; WaitFor { [In]::Menus($app.Id).Count -eq 0 } | Out-Null
-  Check 'the folder stays open when the menu is dismissed' { [bool](Get-Panel) }
-  OpenMenu (Get-App 'outside.txt'); $theirs = $items; "      file elsewhere: $($theirs -join ' | ')"
-  "      left out: $(@($mine | Where-Object { $_ -and $theirs -notcontains $_ }) -join ', ')"
-  Check 'delete, rename and cut left out for it' { @($mine | Where-Object { $_ -and $theirs -notcontains $_ }).Count -ge 3 }
-  Key 27; WaitFor { [In]::Menus($app.Id).Count -eq 0 } | Out-Null
+  Check "submenus are filled ($filled of $($subNames.Count))" { $subNames.Count -ge 3 -and $filled -eq $subNames.Count }
+  if ($sevenZip.Count) { Check 'an underscore in a name stays' { @($sevenZip | Where-Object { $_ -like '*zz NW my_doc*' }).Count -ge 1 } }
+  Sub 'Send to' | Out-Null; Shot "menu-$theme"
+  CloseMenu
+  Check 'the folder stays open when the menu is dismissed' { -not (Menu) -and [bool](Get-Panel) }
 
-  # Rename and Delete from the menu, on the desktop dummy. Found by position: the last three entries are Rename, a line, Properties.
+  if ($sevenZip.Count) {
+    OpenMenu (First); Sub '7-Zip' | Out-Null
+    To (Middle (Entry 'CRC SHA' (Entry '7-Zip')))
+    Check 'a submenu inside a submenu opens' { (Names (Entries (Entry 'CRC SHA' (Entry '7-Zip')))) -contains 'CRC-32' }
+    CloseMenu
+  }
+  OpenMenu (Get-App 'tool'); "      shortcut: $($items -join ' | ')"
+  Check 'the menu of a shortcut has its own entries' { $items -contains 'Open file location' -and $items -contains 'Run as administrator' }
+  CloseMenu
+
+  # Keyboard only, apart from opening the menu.
+  function Focus { $auto::FocusedElement.Current.Name }
+  function DownTo($name) { foreach ($i in 1..40) { Key 0x28; if ((Focus) -eq $name) { return $true } }; $false }
+  OpenMenu (First); To @(400, 1000)
+  Check 'Down moves through the menu' { DownTo 'Send to' }
+  Key 0x27; Check 'Right opens a submenu' { (Names (Entries (Entry 'Send to'))).Count -gt 2 }
+  Key 0x25; Start-Sleep -Milliseconds 400
+  Check 'Left closes only the submenu' { [bool](Menu) -and (Names (Entries (Entry 'Send to'))).Count -eq 0 -or ([bool](Menu) -and (Focus) -eq 'Send to') }
+  Key 0x27; Start-Sleep -Milliseconds 300; $found = (Focus) -eq 'Desktop (create shortcut)' -or (DownTo 'Desktop (create shortcut)'); Key 13
+  Check 'Enter carries out an entry' { $found -and @(Get-ChildItem $desk -Filter 'zz NW*.lnk').Count -eq 1 -and -not (Menu) }
+  Get-ChildItem $desk -Filter 'zz NW*.lnk' | Remove-Item -Force
+  CloseMenu; Start-Sleep -Milliseconds 500
+
+  OpenMenu (First); Sub 'Send to' | Out-Null
+  Click (Middle (Entry 'Desktop (create shortcut)' (Entry 'Send to'))) $app.Id
+  Check 'an entry of a submenu is carried out' { @(Get-ChildItem $desk -Filter 'zz NW*.lnk').Count -eq 1 }
+  Get-ChildItem $desk -Filter 'zz NW*.lnk' | Remove-Item -Force
+  Start-Sleep -Milliseconds 500
+
+  OpenMenu (Get-App 'outside.txt'); $theirs = $items; "      file elsewhere: $($theirs -join ' | ')"
+  "      left out: $(@($mine | Where-Object { $theirs -notcontains $_ }) -join ', ')"
+  Check 'delete, rename and cut left out for it' { @($mine | Where-Object { $theirs -notcontains $_ }).Count -ge 3 }
+  # The menu reaches to the right of the pointer, so the first file stays free.
+  Click (First) $app.Id 8 16; Start-Sleep -Milliseconds 700
+  if (Menu) { $script:menu = Menu; $after = Names (Entries $menu) } else { $after = @() }
+  "      after a right click on the other file: $(if ($after.Count) { $after[0..2] -join ' | ' } else { 'no menu' })"
+  Check 'a right click on another file never keeps the old menu' { $after.Count -eq 0 -or $after -contains 'Rename' }
+  CloseMenu
+
+  Click (First) $app.Id; [In]::keybd_event(0x11,0,0,[IntPtr]::Zero); Click (Get-App 'outside.txt') $app.Id; [In]::keybd_event(0x11,0,2,[IntPtr]::Zero)
+  OpenMenu (First); "      two files: $($items -join ' | ')"
+  Check 'two files from different places get the simple menu' { $items -contains 'Open' -and $items -notcontains 'Rename' }
+  CloseMenu; Click (Get-App 'outside.txt') $app.Id
+
+  Click (First) $app.Id; [In]::keybd_event(0x11,0,0,[IntPtr]::Zero); Click (Get-App 'zz NW two.txt') $app.Id; [In]::keybd_event(0x11,0,2,[IntPtr]::Zero)
+  OpenMenu (First); "      two desktop files: $($items -join ' | ')"
+  Check 'the Windows menu for two files, without Rename' { $items -contains 'Cut' -and $items -contains 'Delete' -and $items -contains 'Send to' -and $items -notcontains 'Rename' -and $items -notcontains 'Show in Explorer' }
+  CloseMenu; Click (Get-App 'outside.txt') $app.Id
+
+  [In]::keybd_event(0x10,0,0,[IntPtr]::Zero); OpenMenu (First); [In]::keybd_event(0x10,0,2,[IntPtr]::Zero)
+  Check "Shift adds the extended entries ($($items.Count) against $($mine.Count))" { $items.Count -ge $mine.Count }
+  CloseMenu
+
+  Key 0x7A; Start-Sleep -Milliseconds 900
+  OpenMenu (First); Check 'a menu opens in a full-screen folder' { $items.Count -gt 10 }; Shot "full-$theme"
+  CloseMenu; Check 'and leaves it open' { [bool](Get-Panel) }
+  Key 0x7A; Start-Sleep -Milliseconds 900
+
+  $aside = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'zz NW window'; `$f.StartPosition = 'Manual'; `$f.SetBounds(1500, 780, 300, 220); `$f.TopMost = `$true; [Windows.Forms.Application]::Run(`$f)"
+  $other = Start-Process powershell -NoNewWindow -PassThru -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($aside)))
+  if (-not (WaitFor { [In]::At(1650, 900) -eq $other.Id } 9000)) { throw 'the test window did not appear' }
+  Click $free $app.Id; Start-Sleep -Milliseconds 300
+  if (-not (Get-Panel)) { Gone; Click @(400, 700) ([In]::At(400, 700)); Key 0x87; Click $free $app.Id; Click $free $app.Id; WaitFor { [bool](Get-Panel) } | Out-Null; Start-Sleep -Milliseconds 700 }
+  OpenMenu (First); Click @(1650, 900) $other.Id
+  Check 'a click on another program closes the menu and the folder' { -not (Menu) -and -not [bool](Get-Panel) -and (Front) -eq $other.Id }
+  Stop-Process -Id $other.Id; $other = $null; Gone
+  Show-Desktop; Key 0x87; Click $free $app.Id; Click $free $app.Id; WaitFor { [bool](Get-Panel) } | Out-Null; Start-Sleep -Milliseconds 700
+
+  # Rename and Delete from the menu, on the desktop dummy.
   function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
-  OpenMenu (First); Click ([In]::Middle($menu, $items.Count - 3)) $app.Id; Start-Sleep -Milliseconds 400
+  OpenMenu (First); Click (Middle (Entry 'Rename')) $app.Id; Start-Sleep -Milliseconds 400
   Key 0x51; Key 13
   Check 'Rename in the menu renames the file and keeps it filed' { -not (Test-Path $doc) -and @((Config).folders[0].apps | Where-Object { $_ -like "$desk\q*" }).Count -eq 1 }
   $q = @((Config).folders[0].apps | Where-Object { $_ -like "$desk\q*" })[0]
   if ($q -and (Get-Content -LiteralPath $q) -eq 'x') {
     $bin = "$($desk.Substring(0,3))`$Recycle.Bin\$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
     $before = @(Get-ChildItem -LiteralPath $bin -Force | ForEach-Object Name); Start-Sleep -Milliseconds 300
-    OpenMenu (First); Click ([In]::Middle($menu, $items.Count - 4)) $app.Id
-    Check 'Delete in the menu deletes it and takes it out' { -not (Test-Path -LiteralPath $q) -and @((Config).folders[0].apps).Count -eq 1 -and @((Config).hidden).Count -eq 0 }
+    OpenMenu (First); Click (Middle (Entry 'Delete')) $app.Id
+    Check 'Delete in the menu deletes it and takes it out' { -not (Test-Path -LiteralPath $q) -and @((Config).folders[0].apps).Count -eq 3 -and @((Config).hidden).Count -eq 0 }
     $new = @(Get-ChildItem -LiteralPath $bin -Force | Where-Object { $before -notcontains $_.Name })
     Check 'it went to the Recycle Bin' { @($new | Where-Object Name -like '$R*').Count -eq 1 }
     $new | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
   }
   Start-Sleep -Milliseconds 400; OpenMenu (First)
-  # Properties is the last entry.
-  Click ([In]::Middle($menu, $items.Count - 1)) $app.Id
+  Click (Middle (Entry 'Properties')) $app.Id
   Check 'Properties opens' { [In]::Dialog($app.Id) }; Start-Sleep -Milliseconds 500
   Check 'in front, and the folder closed' { -not [bool](Get-Panel) -and [In]::Title([Desk]::GetForegroundWindow()) -like '*outside*' }
   Key 27; Check 'Properties closes' { -not [In]::Dialog($app.Id) }
