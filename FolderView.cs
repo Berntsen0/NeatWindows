@@ -108,8 +108,6 @@ namespace NeatWindows
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
             AllowDrop = true;
-            Focusable = true;
-            FocusVisualStyle = null;
             UseLayoutRounding = true;
             Native.HideFromAltTab(this);
             DesktopLayer.Pin(this, true);
@@ -124,7 +122,7 @@ namespace NeatWindows
             Fill();
 
             if (FadeMs > 0) root.Opacity = 0;   // until the first frame is drawn
-            ContentRendered += delegate { root.Opacity = 1; rendered = true; Focus(); AnimateOpen(); LoadIcons(); };
+            ContentRendered += delegate { root.Opacity = 1; rendered = true; FocusPanel(); AnimateOpen(); LoadIcons(); };
             Deactivated += delegate { if (!busy) Leave(null, false); };
             Closing += delegate
             {
@@ -250,6 +248,9 @@ namespace NeatWindows
             Layout(false);
         }
 
+        // Takes the keyboard away from the text boxes. Focusing the window would give it back to the last one.
+        void FocusPanel() { root.Focus(); }
+
         // ---- Building ----------------------------------------------------------------
 
         void Build()
@@ -327,6 +328,8 @@ namespace NeatWindows
             AddGrip(false, true, Cursors.SizeNS);
             AddGrip(true, true, Cursors.SizeNWSE);
             root.RenderTransform = slide;
+            root.Focusable = true;
+            root.FocusVisualStyle = null;
         }
 
         void BuildHeader()
@@ -339,7 +342,7 @@ namespace NeatWindows
             {
                 e.Handled = true;
                 EndRename(true);
-                Focus();
+                FocusPanel();
                 if (closing || e.LeftButton != MouseButtonState.Pressed) return;
                 double x = Left, y = Top;
                 DragMove();
@@ -464,7 +467,7 @@ namespace NeatWindows
             };
             AutomationProperties.SetAutomationId(b, id);
             // A button ends a rename first.
-            b.PreviewMouseLeftButtonDown += delegate { EndRename(true); Focus(); };
+            b.PreviewMouseLeftButtonDown += delegate { EndRename(true); FocusPanel(); };
             if (action != null) b.Click += delegate { action(); };
             return b;
         }
@@ -503,7 +506,7 @@ namespace NeatWindows
             {
                 e.Handled = true;
                 EndRename(true);
-                Focus();
+                FocusPanel();
                 if (closing) return;
                 resizeX = x;
                 resizeY = y;
@@ -646,7 +649,7 @@ namespace NeatWindows
                 e.Handled = true;
                 EndRename(true);
                 if (c.IsRenaming || closing) return;
-                Focus();   // ends the renaming of another file
+                FocusPanel();   // ends the renaming of another file
                 bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
                 bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
                 if (e.ClickCount == 2 && !ctrl && !shift) { Launch(new List<Cell> { c }); return; }
@@ -1073,7 +1076,7 @@ namespace NeatWindows
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             EndRename(true);
-            Focus();   // ends the renaming of a file
+            FocusPanel();   // ends the renaming of a file
         }
 
         void StartBand(MouseButtonEventArgs e)
@@ -1082,7 +1085,7 @@ namespace NeatWindows
             if (closing || mode != Drags.None || e.GetPosition(scroll).X > content.Width) return;
             e.Handled = true;
             EndRename(true);
-            Focus();
+            FocusPanel();
             if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) SelectOnly(null);
             banded = selected.ToList();
             pressedAt = e.GetPosition(content);
@@ -1190,7 +1193,7 @@ namespace NeatWindows
             {
                 if (e.Key != Key.Enter && e.Key != Key.Escape) return;
                 EndRename(e.Key == Key.Enter);
-                Focus();
+                FocusPanel();
                 e.Handled = true;
                 return;
             }
@@ -1200,7 +1203,7 @@ namespace NeatWindows
             if (e.Key == Key.Escape)
             {
                 if (mode != Drags.None) CancelMouse();
-                else if (search.Text.Length > 0) { search.Text = ""; Focus(); }
+                else if (search.Text.Length > 0) { search.Text = ""; FocusPanel(); }
                 else Dismiss();
             }
             else if (mode != Drags.None) return;
@@ -1249,7 +1252,7 @@ namespace NeatWindows
             int at = current == null ? -1 : shown.IndexOf(current);
             int next = at < 0 ? 0 : at + by;
             if (next < 0 || next >= shown.Count) return;
-            Focus();   // Delete and F2 now mean the file
+            FocusPanel();   // Delete and F2 now mean the file
             current = anchor = shown[next];
             SelectOnly(current);
             ScrollTo(current);
@@ -1610,7 +1613,7 @@ namespace NeatWindows
                     e.Handled = true;
                     Window w = Window.GetWindow(this);
                     end(e.Key == Key.Enter);   // before the focus moves, because losing it means "keep"
-                    w.Focus();
+                    ((UIElement)w.Content).Focus();
                 };
                 box.LostKeyboardFocus += delegate { end(true); };
                 box.MouseLeftButtonDown += (s, e) => { e.Handled = true; };

@@ -37,7 +37,7 @@ namespace NeatWindows
             view = OneOf(Views, view);
             openAt = OneOf(Places, openAt);
             if (Theme.Parse(accent) == null) accent = "#3FA7A0";
-            opacity = opacity < 0 ? 92 : Math.Max(40, Math.Min(100, opacity));
+            opacity = opacity < 0 ? 96 : Math.Max(40, Math.Min(100, opacity));
             corner = corner < 0 ? 10 : Math.Min(24, corner);
             if (!IconSizes.Contains(iconSize)) iconSize = 48;
             if (labels == null) labels = true;

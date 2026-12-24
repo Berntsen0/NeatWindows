@@ -359,9 +359,14 @@ namespace NeatWindows
         {
             Width = WidthFor(Theme.Look);
             Height = Above + Theme.Look.tileSize + (Theme.Look.labels == true ? 41 : Above);
+            ToSavedPlace();
+            RefreshPreview();
+        }
+
+        public void ToSavedPlace()
+        {
             Left = Folder.x;
             Top = Folder.y;
-            RefreshPreview();
             if (PresentationSource.FromVisual(this) != null) KeepOnScreen();
         }
 

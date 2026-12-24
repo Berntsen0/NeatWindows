@@ -239,7 +239,19 @@ namespace NeatWindows
             saveTimer.Tick += delegate { Save(); };
             timer.Start();
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemLookChanged;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += ScreensChanged;
             if (isNew) Tell("Hold " + string.Join(" + ", first.hotkey.ToArray()) + " at the desktop to see your folders. Click this icon for settings.");
+        }
+
+        // A monitor came, went or changed. Folders without a monitor move to one that is there, but
+        // their saved place stays, so they return when the monitor does.
+        void ScreensChanged(object sender, EventArgs e)
+        {
+            Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (view != null) view.Dismiss();
+                foreach (Tile t in tiles) t.ToSavedPlace();
+            }));
         }
 
         // Windows was switched between dark and light.
@@ -418,6 +430,7 @@ namespace NeatWindows
         public void Dispose()
         {
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemLookChanged;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= ScreensChanged;
             if (saveTimer.IsEnabled) Save();
             // While NeatWindows runs its shortcuts are hidden. Show them now, as a way back in.
             if (config.realIcons)

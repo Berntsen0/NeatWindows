@@ -1,9 +1,6 @@
 // Keeps NeatWindows on the desktop: directly above the wallpaper and icons, and below every app.
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -14,15 +11,11 @@ namespace NeatWindows
     static class DesktopLayer
     {
         delegate bool EnumProc(IntPtr h, IntPtr l);
-        [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
 
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int size);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-        [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -120,46 +113,6 @@ namespace NeatWindows
         {
             IntPtr h = new WindowInteropHelper(w).EnsureHandle();
             SetWindowPos(h, Above(h), 0, 0, 0, 0, NoSize | NoMove | NoActivate);
-        }
-
-        // A small picture of only the wallpaper and icons on one monitor, without any apps. Null if that fails.
-        public static Bitmap Picture(Rectangle screen, int width, int height)
-        {
-            var layers = new List<IntPtr>();   // from top to bottom
-            EnumWindows((h, l) =>
-            {
-                RECT r;
-                if (IsWindowVisible(h) && IsDesktop(h) && GetWindowRect(h, out r) && r.Right - r.Left >= screen.Width) layers.Add(h);
-                return true;
-            }, IntPtr.Zero);
-            if (layers.Count == 0) return null;
-            layers.Reverse();
-
-            var result = new Bitmap(width, height, PixelFormat.Format32bppRgb);
-            using (var g = Graphics.FromImage(result))
-            using (var key = new ImageAttributes())
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                key.SetColorKey(Color.Black, Color.Black);   // what a layer does not paint is black
-                foreach (IntPtr h in layers)
-                {
-                    RECT r;
-                    GetWindowRect(h, out r);
-                    using (var whole = new Bitmap(r.Right - r.Left, r.Bottom - r.Top, PixelFormat.Format32bppRgb))
-                    {
-                        using (var wg = Graphics.FromImage(whole))
-                        {
-                            IntPtr dc = wg.GetHdc();
-                            bool ok = PrintWindow(h, dc, 2 /* PW_RENDERFULLCONTENT */);
-                            wg.ReleaseHdc(dc);
-                            if (!ok) { result.Dispose(); return null; }
-                        }
-                        g.DrawImage(whole, new Rectangle(0, 0, width, height), screen.Left - r.Left, screen.Top - r.Top,
-                            screen.Width, screen.Height, GraphicsUnit.Pixel, key);
-                    }
-                }
-            }
-            return result;
         }
     }
 }
