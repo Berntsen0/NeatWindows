@@ -1591,6 +1591,100 @@ namespace NeatWindows
         public override void Close() { closed = true; }
     }
 
+    // Messages and calls from the chosen people, as Discord's notifications tell of them.
+    class DiscordView : WidgetView
+    {
+        readonly StackPanel list = new StackPanel();
+        readonly Grid all = new Grid();
+        string drawn;
+        bool closed;
+
+        public override FrameworkElement Build()
+        {
+            all.Children.Add(Scrolled(list));
+            return all;
+        }
+
+        public override void Tick(DateTime now)
+        {
+            // The pictures in the settings show made-up people.
+            if (C.Preview)
+                Draw(new[] { new DiscordPerson { Name = "Alex", Calling = true }, new DiscordPerson { Name = "Sam", Unread = 2, Text = "Are you there?" } }.ToList(), null);
+            else if (Discord.Names(W.Get("people")).Length == 0)
+                Draw(null, "Choose the people in this widget's settings.");
+            else Discord.Get(data =>
+            {
+                if (closed || data == null) return;
+                if (data.Off && data.Notes.Count == 0) Draw(null, "Discord's notifications are off. Turn them on in Windows Settings, under System, Notifications.");
+                else if (!data.Allowed) Draw(null, "Allow apps to read notifications in Windows Settings, under Privacy, Notifications.");
+                else Draw(Discord.Sort(data.Notes, Discord.Names(W.Get("people")), Read, DateTime.UtcNow), null);
+            });
+        }
+
+        DateTime Read(string name)
+        {
+            long ticks;
+            return long.TryParse(W.Get("read:" + name.ToLowerInvariant()), out ticks) && ticks >= 0 && ticks <= DateTime.MaxValue.Ticks
+                ? new DateTime(ticks, DateTimeKind.Utc) : DateTime.MinValue;
+        }
+
+        void Draw(List<DiscordPerson> people, string hint)
+        {
+            if (people != null && people.Count == 0) hint = "Nothing new.";
+            bool words = W.Flag("text", true);
+            // Built again only when something changed, so that a click is not lost.
+            string now = hint ?? string.Join("\n", people.Select(p => p.Name + "|" + p.Unread + "|" + p.Calling + "|" + p.Last.Ticks).ToArray());
+            if (now == drawn) return;
+            drawn = now;
+            list.Children.Clear();
+            all.Children.RemoveRange(1, all.Children.Count - 1);
+            if (hint != null)
+            {
+                all.Children.Add(Hint(hint));
+                return;
+            }
+            foreach (DiscordPerson p in people) list.Children.Add(Row(p, words));
+        }
+
+        Button Row(DiscordPerson p, bool words)
+        {
+            var row = new DockPanel { Width = list.ActualWidth > 40 ? list.ActualWidth - 16 : W.width > 0 ? W.width - 40 : 220 };
+            var mark = p.Calling ? Symbol('\uE717', 16) : Words(p.Unread > 99 ? "99+" : p.Unread.ToString(), 12);
+            mark.FontWeight = FontWeights.Bold;
+            mark.Foreground = C.Accent;
+            mark.VerticalAlignment = VerticalAlignment.Center;
+            mark.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(mark, Dock.Right);
+            row.Children.Add(mark);
+
+            var lines = new StackPanel();
+            TextBlock name = Words(p.Where.Length > 0 ? p.Name + "  \u00B7  " + p.Where : p.Name, 13);
+            name.FontWeight = FontWeights.SemiBold;
+            lines.Children.Add(name);
+            string under = p.Calling ? "is calling" : words ? p.Text.Replace('\r', ' ').Replace('\n', ' ') : "";
+            if (under.Length > 0) lines.Children.Add(Faint(under));
+            row.Children.Add(lines);
+
+            Button b = Push(p.Name + (p.Calling ? " is calling" : ", " + p.Unread + " unread"), row, () => Open(p));
+            b.Margin = new Thickness(0, 0, 0, 4);
+            b.ToolTip = "Open Discord and take this off the widget";
+            return b;
+        }
+
+        void Open(DiscordPerson p)
+        {
+            if (C.Preview) return;
+            W.Set("read:" + p.Name.ToLowerInvariant(), p.Last.Ticks.ToString(CultureInfo.InvariantCulture));
+            C.Save();
+            drawn = null;
+            Tick(DateTime.Now);
+            try { Process.Start(new ProcessStartInfo("discord:") { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception) { C.Owner.Tell("Discord could not be opened. Is it installed?"); }
+        }
+
+        public override void Close() { closed = true; }
+    }
+
     // ---- Files ------------------------------------------------------------------------
 
     // Apps and files to start with one click. Files are only pointed to, never moved or hidden.
