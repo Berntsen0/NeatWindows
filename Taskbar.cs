@@ -12,6 +12,7 @@ namespace NeatWindows
 
         public string style { get; set; }   // one of Styles
         public bool panel { get; set; }     // the quick panel icon by the clock
+        public string start { get; set; }   // the Start menu: one of StartMenu.Styles
         public string city { get; set; }    // for the weather in that panel; empty means no weather
         public long lockedLayout { get; set; }   // keyboard layout handle; 0 means not locked
         public Dictionary<string, string> shortcutsBefore { get; set; }   // Windows' switching keys before the lock
@@ -19,6 +20,7 @@ namespace NeatWindows
         public TaskbarOptions Check()
         {
             style = Look.OneOf(Styles, style);
+            start = Look.OneOf(StartMenu.Styles, start);
             city = (city ?? "").Trim();
             return this;
         }

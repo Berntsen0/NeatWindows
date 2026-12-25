@@ -257,6 +257,7 @@ namespace NeatWindows
         Forms.NotifyIcon tray, panelIcon;
         readonly MouseWatch mouse;
         QuickPanel panel;
+        StartMenu startMenu;
         long nextTaskbar;
         FolderView view;
         SettingsWindow settings;
@@ -422,6 +423,7 @@ namespace NeatWindows
             config.taskbar.Check();
             if (IsNormalConfig) Taskbar.Apply(config.taskbar.style);
             if (IsNormalConfig && config.taskbar.lockedLayout != 0) KeyboardLock.Start();
+            ApplyStart();
             if (config.taskbar.panel && panelIcon == null)
             {
                 panelIcon = new Forms.NotifyIcon { Icon = AppIcon.Panel(Forms.SystemInformation.SmallIconSize.Width), Text = "Quick panel", Visible = true };
@@ -432,6 +434,38 @@ namespace NeatWindows
                 panelIcon.Dispose();
                 panelIcon = null;
             }
+        }
+
+        void ApplyStart()
+        {
+            // The variable lets a test copy, with settings elsewhere, try the menu.
+            bool ours = config.taskbar.start != "normal"
+                && (IsNormalConfig || Environment.GetEnvironmentVariable("NEATWINDOWS_TEST_START") == "1");
+            if (!ours)
+            {
+                StartKeys.Stop();
+                CloseStart();
+                return;
+            }
+            StartApps.Refresh();
+            StartKeys.Start(ToggleStart, CloseStart);
+        }
+
+        void ToggleStart(bool byMouse)
+        {
+            if (startMenu != null)
+            {
+                CloseStart();
+                return;
+            }
+            startMenu = new StartMenu(config.taskbar.start, byMouse);
+            startMenu.Closed += delegate { startMenu = null; StartApps.Refresh(); };   // for next time
+            startMenu.Show();
+        }
+
+        void CloseStart()
+        {
+            if (startMenu != null) startMenu.Dismiss();
         }
 
         // 0 unlocks.
@@ -608,6 +642,7 @@ namespace NeatWindows
             tray.Dispose();
             if (panelIcon != null) panelIcon.Dispose();
             Taskbar.Restore();
+            StartKeys.Dispose();
             if (IsNormalConfig && config.taskbar.lockedLayout != 0) KeyboardLock.Stop(config.taskbar.shortcutsBefore);
         }
 

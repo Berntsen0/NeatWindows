@@ -54,6 +54,18 @@ namespace NeatWindows
             catch (Exception) { return Placeholder(path, pixels); }
         }
 
+        static readonly Dictionary<string, ImageSource> apps = new Dictionary<string, ImageSource>();
+
+        // The icon of a Store app, which has no file of its own. Never throws.
+        public static ImageSource OfApp(string id, int pixels)
+        {
+            ImageSource image;
+            if (apps.TryGetValue(pixels + id, out image)) return image;
+            try { image = FromShell("shell:AppsFolder\\" + id, pixels); }
+            catch (Exception) { }
+            return apps[pixels + id] = image ?? Placeholder(id, pixels);
+        }
+
         // Name to show under an icon. Never throws.
         public static string NameOf(string path)
         {
