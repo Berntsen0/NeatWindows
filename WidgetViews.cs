@@ -1432,6 +1432,165 @@ namespace NeatWindows
         }
     }
 
+    // What Spotify plays, with its cover. Only Spotify is shown and controlled.
+    class SpotifyView : WidgetView
+    {
+        TextBlock title, artist, at, length;
+        Image cover;
+        TextBlock note;                 // in place of a missing cover
+        Button play;
+        ColumnDefinition full, rest;
+        FrameworkElement timeline, playing, idle;
+        SpotifyData shown;
+        bool closed;
+
+        public override FrameworkElement Build()
+        {
+            bool large = W.Get("layout", "row") == "large";
+
+            // The picture, which also opens Spotify.
+            var frame = new Grid { Background = C.Soft, Width = large ? 196 : 86, Height = large ? 196 : 86 };
+            note = Symbol('\uE8D6', large ? 56 : 28);
+            note.Foreground = C.Faint;
+            note.HorizontalAlignment = HorizontalAlignment.Center;
+            note.VerticalAlignment = VerticalAlignment.Center;
+            cover = new Image { Stretch = Stretch.UniformToFill };
+            RenderOptions.SetBitmapScalingMode(cover, BitmapScalingMode.HighQuality);
+            frame.Children.Add(note);
+            frame.Children.Add(cover);
+            frame.Clip = new RectangleGeometry(new Rect(0, 0, frame.Width, frame.Height), 6, 6);
+            Button art = Push("Open Spotify", frame, Open);
+            art.Padding = new Thickness(0);
+            art.Background = Brushes.Transparent;
+            art.ToolTip = "Open Spotify";
+
+            title = Words("", 14);
+            title.FontWeight = FontWeights.SemiBold;
+            artist = Faint("");
+            if (large) title.TextAlignment = artist.TextAlignment = TextAlignment.Center;
+
+            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            words.Children.Add(title);
+            words.Children.Add(artist);
+            if (W.Flag("progress", true)) words.Children.Add(timeline = Timeline());
+
+            var keys = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
+            keys.Children.Add(Key("Previous track", '\uE892', SpotifyCommand.Previous));
+            keys.Children.Add(play = Key("Play or pause Spotify", '\uE768', SpotifyCommand.PlayPause));
+            keys.Children.Add(Key("Next track", '\uE893', SpotifyCommand.Next));
+            words.Children.Add(keys);
+
+            var both = new DockPanel();
+            DockPanel.SetDock(art, large ? Dock.Top : Dock.Left);
+            art.Margin = large ? new Thickness(0, 0, 0, 6) : new Thickness(0, 0, 12, 0);
+            art.VerticalAlignment = VerticalAlignment.Center;
+            art.HorizontalAlignment = HorizontalAlignment.Center;
+            both.Children.Add(art);
+            both.Children.Add(words);
+            playing = both;
+
+            var none = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            TextBlock why = Hint("Spotify is not playing.");
+            why.Margin = new Thickness(0, 0, 0, 8);
+            none.Children.Add(why);
+            Button open = Push("Start Spotify", "Open Spotify", Open);
+            open.HorizontalAlignment = HorizontalAlignment.Center;
+            none.Children.Add(open);
+            idle = none;
+
+            playing.Visibility = idle.Visibility = Visibility.Hidden;
+            var all = new Grid();
+            all.Children.Add(playing);
+            all.Children.Add(idle);
+            return all;
+        }
+
+        // Time played, a bar to click in, and the length.
+        FrameworkElement Timeline()
+        {
+            var line = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Height = 14 };
+            at = Faint("", 10);
+            length = Faint("", 10);
+            at.MinWidth = length.MinWidth = 28;
+            length.TextAlignment = TextAlignment.Right;
+            DockPanel.SetDock(at, Dock.Left);
+            DockPanel.SetDock(length, Dock.Right);
+            line.Children.Add(at);
+            line.Children.Add(length);
+            Grid bar = Bar(out full, out rest);
+            bar.Height = 4;
+            var hit = new Border { Background = Theme.Hit, Margin = new Thickness(6, 0, 6, 0), Cursor = Cursors.Hand, Child = bar };
+            AutomationProperties.SetName(hit, "Position in the track");
+            hit.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true;       // or the widget would be dragged
+                if (C.Preview || shown == null || !shown.CanSeek || shown.Length <= 0 || hit.ActualWidth <= 0) return;
+                double to = shown.Length * Math.Max(0, Math.Min(1, e.GetPosition(hit).X / hit.ActualWidth));
+                Spotify.Send(SpotifyCommand.Seek, to, Ask);
+            };
+            line.Children.Add(hit);
+            return line;
+        }
+
+        Button Key(string name, char glyph, SpotifyCommand command)
+        {
+            Button b = Push(name, Symbol(glyph, 13), () => { if (!C.Preview) Spotify.Send(command, 0, Ask); });
+            b.Width = 36;
+            b.Height = 26;
+            b.Padding = new Thickness(0);
+            b.Margin = new Thickness(3, 0, 3, 0);
+            return b;
+        }
+
+        void Open()
+        {
+            if (C.Preview) return;
+            try { Process.Start(new ProcessStartInfo("spotify:") { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception) { C.Owner.Tell("Spotify could not be opened. Is it installed?"); }
+        }
+
+        void Ask()
+        {
+            if (!closed) Spotify.Get(data => { if (!closed) Draw(data); });
+        }
+
+        public override void Tick(DateTime now)
+        {
+            if (!C.Preview) Ask();   // the pictures in the settings show a made-up song
+            else Draw(new SpotifyData { There = true, Title = "Song title", Artist = "Artist", Playing = true, Position = 74, Length = 201 });
+        }
+
+        static string Clock(double seconds)
+        {
+            var t = TimeSpan.FromSeconds(Math.Floor(seconds));
+            return (t.TotalHours >= 1 ? (int)t.TotalHours + ":" + t.Minutes.ToString("00") : t.Minutes.ToString()) + ":" + t.Seconds.ToString("00");
+        }
+
+        void Draw(SpotifyData data)
+        {
+            shown = data;
+            playing.Visibility = data.There ? Visibility.Visible : Visibility.Hidden;
+            idle.Visibility = data.There ? Visibility.Hidden : Visibility.Visible;
+            if (!data.There) return;
+            title.Text = data.Title;
+            artist.Text = data.Artist;
+            title.ToolTip = data.Title;
+            artist.ToolTip = data.Artist.Length > 0 ? data.Artist : null;
+            cover.Source = data.Cover;
+            note.Visibility = data.Cover == null ? Visibility.Visible : Visibility.Hidden;
+            ((TextBlock)play.Content).Text = data.Playing ? "\uE769" : "\uE768";
+            if (timeline == null) return;
+            timeline.Visibility = data.Length > 0 ? Visibility.Visible : Visibility.Hidden;
+            if (data.Length <= 0) return;
+            double p = data.PositionNow;
+            at.Text = Clock(p);
+            length.Text = Clock(data.Length);
+            Share(full, rest, p / data.Length);
+        }
+
+        public override void Close() { closed = true; }
+    }
+
     // ---- Files ------------------------------------------------------------------------
 
     // Apps and files to start with one click. Files are only pointed to, never moved or hidden.

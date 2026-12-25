@@ -47,6 +47,7 @@ New widgets are always shown. Change it in the widget's right-click menu under *
 | Launcher | Apps and files one click away. Drop them on it, from the desktop or an opened folder | Names, icon size |
 | Photo frame | Pictures of a folder you choose, not of its subfolders. Click for the next | Folder, seconds, fit, shuffle |
 | Media controls | Previous, play or pause, next, volume | Volume slider |
+| Spotify | The song Spotify plays, its cover, previous, play or pause, next. Click the bar to jump, the cover to open Spotify | Small or large cover, progress bar |
 | Script | Runs a script of yours and shows what it writes | Script, title, how often, text size, even-width letters |
 | Text file | Shows a text file and follows its changes | File, start or end, lines, text size, even-width letters |
 
@@ -56,7 +57,7 @@ The world clock knows: Amsterdam, Anchorage, Athens, Auckland, Bangkok, Beijing,
 
 ## Presets
 
-Digital clock, Big clock, Analog clock, World clocks, Today, Month calendar, Week calendar, New Year countdown, Five minute timer, Work timer, Stopwatch, Greeting, Weather now, Weather forecast, Performance, Whole computer, Network speed, Sticky note, Plain note, To-do list, Shopping list, Quick launch, Icon dock, Photo frame, Media controls, Script output, Log viewer, Text on the desktop.
+Digital clock, Big clock, Analog clock, World clocks, Today, Month calendar, Week calendar, New Year countdown, Five minute timer, Work timer, Stopwatch, Greeting, Weather now, Weather forecast, Performance, Whole computer, Network speed, Sticky note, Plain note, To-do list, Shopping list, Quick launch, Icon dock, Photo frame, Media controls, Spotify, Spotify cover, Script output, Log viewer, Text on the desktop.
 
 **Your own presets:** set up a widget the way you like, then choose **Save as preset** in its settings. It appears under **Add widgets, Your presets**. What is written in a note or to-do list is not part of a preset. The apps of a launcher are.
 
@@ -79,6 +80,8 @@ For something that another program already writes to a file, such as a log, use 
 
 The weather widget and the quick panel send the city name to open-meteo.com, every 15 minutes at most, or every 2 minutes after a failure. Nothing else in NeatWindows uses the network. A script of yours may.
 
+The Spotify widget asks Windows what Spotify is playing. It needs no sign-in and sends nothing. It reads the Spotify app, not Spotify in a web browser, and needs Windows 10 version 1809 or later.
+
 ## Good to know
 
 - The launcher only points to files. It never moves or hides them.
@@ -94,7 +97,7 @@ Each entry of `widgets` has:
 | Name | Meaning | Default |
 | --- | --- | --- |
 | `id` | Any text, different for each widget | made for you |
-| `kind` | `clock`, `worldclock`, `date`, `calendar`, `countdown`, `timer`, `greeting`, `weather`, `system`, `note`, `todo`, `launcher`, `photos`, `media`, `script` or `textfile` | |
+| `kind` | `clock`, `worldclock`, `date`, `calendar`, `countdown`, `timer`, `greeting`, `weather`, `system`, `note`, `todo`, `launcher`, `photos`, `media`, `spotify`, `script` or `textfile` | |
 | `x`, `y` | Place on the desktop | |
 | `width`, `height` | Of a widget you resized, else 0 | 0 |
 | `show` | `always` or `folders` | `always` |
