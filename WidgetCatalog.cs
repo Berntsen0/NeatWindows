@@ -263,6 +263,17 @@ namespace NeatWindows
             },
             new WidgetKind
             {
+                Id = "discord", Name = "Discord", Glyph = '\uE8BD', Explain = "Messages and calls from people you choose.", Size = new Size(260, 160),
+                Resizable = true,
+                NewView = () => new DiscordView(),
+                Settings = new[]
+                {
+                    WidgetSetting.Field(Setting.Text, "people", "People", "Names as Discord's notifications show them, with commas between."),
+                    WidgetSetting.Toggle("text", "Message text", "Show the latest message, not only the number.", true)
+                }
+            },
+            new WidgetKind
+            {
                 Id = "script", Name = "Script", Glyph = '\uE756', Explain = "What a script of yours writes out.", Size = new Size(300, 200),
                 Resizable = true,
                 NewView = () => new ScriptView(),
@@ -325,6 +336,7 @@ namespace NeatWindows
             new Preset { Name = "Media controls", Kind = "media", Explain = "Music keys and volume." },
             new Preset { Name = "Spotify", Kind = "spotify", Explain = "What is playing, with buttons." },
             new Preset { Name = "Spotify cover", Kind = "spotify", Explain = "With a large album cover.", Options = new[] { "layout", "large" } },
+            new Preset { Name = "Discord", Kind = "discord", Explain = "Unread messages and calls from chosen people." },
             new Preset { Name = "Script output", Kind = "script", Explain = "Anything a script of yours can write." },
             new Preset { Name = "Log viewer", Kind = "textfile", Explain = "The end of a file, in even-width letters.", Width = 420, Height = 220, Options = new[] { "part", "end", "mono", "True" } },
             new Preset { Name = "Text on the desktop", Kind = "textfile", Explain = "A file's words, without a box.", Back = "none" }
