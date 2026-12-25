@@ -252,6 +252,17 @@ namespace NeatWindows
             },
             new WidgetKind
             {
+                Id = "spotify", Name = "Spotify", Glyph = '\uE8D6', Explain = "The song, its cover and the buttons.", Size = new Size(320, 110),
+                Fit = w => w.Get("layout") == "large" ? new Size(220, w.Flag("progress", true) ? 312 : 294) : new Size(320, 110),
+                NewView = () => new SpotifyView(),
+                Settings = new[]
+                {
+                    WidgetSetting.Choice("layout", "Layout", "A small cover beside the words, or a large one above.", "row", "Row", "large", "Large cover"),
+                    WidgetSetting.Toggle("progress", "Progress", "A bar to see and change the position.", true)
+                }
+            },
+            new WidgetKind
+            {
                 Id = "script", Name = "Script", Glyph = '\uE756', Explain = "What a script of yours writes out.", Size = new Size(300, 200),
                 Resizable = true,
                 NewView = () => new ScriptView(),
@@ -312,6 +323,8 @@ namespace NeatWindows
             new Preset { Name = "Icon dock", Kind = "launcher", Explain = "A row of large icons, no names.", Width = 420, Height = 80, Options = new[] { "names", "False", "icons", "48" } },
             new Preset { Name = "Photo frame", Kind = "photos", Explain = "Pictures of a folder you choose." },
             new Preset { Name = "Media controls", Kind = "media", Explain = "Music keys and volume." },
+            new Preset { Name = "Spotify", Kind = "spotify", Explain = "What is playing, with buttons." },
+            new Preset { Name = "Spotify cover", Kind = "spotify", Explain = "With a large album cover.", Options = new[] { "layout", "large" } },
             new Preset { Name = "Script output", Kind = "script", Explain = "Anything a script of yours can write." },
             new Preset { Name = "Log viewer", Kind = "textfile", Explain = "The end of a file, in even-width letters.", Width = 420, Height = 220, Options = new[] { "part", "end", "mono", "True" } },
             new Preset { Name = "Text on the desktop", Kind = "textfile", Explain = "A file's words, without a box.", Back = "none" }
