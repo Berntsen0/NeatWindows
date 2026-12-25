@@ -190,6 +190,9 @@ namespace NeatWindows
             Row(card, "Taskbar look", "How the Windows taskbar looks while NeatWindows runs.",
                 Choice("Taskbar look", new[] { "Normal", "Clear", "Blurred" }, Array.IndexOf(TaskbarOptions.Styles, bar.style),
                     i => { owner.Config.taskbar.style = TaskbarOptions.Styles[i]; owner.ApplyTaskbar(); owner.SaveSoon(); }));
+            Row(card, "Start menu", "Normal is Windows' own. The others open a menu of ours for the Windows key and the Start button.",
+                Choice("Start menu", new[] { "Normal", "Clear", "Blurred", "Liquid glass" }, Array.IndexOf(StartMenu.Styles, bar.start),
+                    i => { owner.Config.taskbar.start = StartMenu.Styles[i]; owner.ApplyTaskbar(); owner.SaveSoon(); }));
             CheckBox quick = Toggle("Quick panel", bar.panel);
             Row(card, "Quick panel", "An icon by the clock for weather, volume, network and keyboard.", quick);
             quick.Checked += delegate { owner.Config.taskbar.panel = true; owner.ApplyTaskbar(); owner.SaveSoon(); };

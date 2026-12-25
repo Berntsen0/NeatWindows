@@ -9,7 +9,6 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -26,7 +25,6 @@ namespace NeatWindows
         [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(int thread);
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int message, IntPtr w, IntPtr l);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int max);
-        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
 
         static IntPtr lastWindow;   // the window that was in use before the taskbar was clicked
 
@@ -43,10 +41,10 @@ namespace NeatWindows
             lastWindow = h;
         }
 
-        const double PanelWidth = 320, Edge = 24 /* room for the shadow */, Round = 30, Spill = 40 /* so the blur has no pale rim */;
+        const double PanelWidth = 320, Edge = 24 /* room for the shadow */, Round = 30;
         static readonly Brush White = Theme.Frozen(Colors.White);
         static readonly Brush Soft = Theme.Frozen(Color.FromArgb(170, 255, 255, 255));
-        static readonly Brush Glass = Theme.Frozen(Color.FromArgb(30, 255, 255, 255));
+        static readonly Brush Pane = Theme.Frozen(Color.FromArgb(30, 255, 255, 255));
         static readonly Brush Circle = Theme.Frozen(Color.FromArgb(55, 255, 255, 255));
         static readonly Brush Blue = Theme.Frozen(Color.FromRgb(10, 132, 255));
         static readonly FontFamily Symbols = new FontFamily("Segoe MDL2 Assets");
@@ -80,7 +78,9 @@ namespace NeatWindows
             Rect area = SystemParameters.WorkArea;
             Left = area.Right - Width + Edge - 10;
             Top = area.Bottom - 500;   // put right as soon as the height is known
-            Capture(area);
+            captured = new Rect(area.Right - 10 - PanelWidth - Glass.Spill, area.Top,
+                PanelWidth + 2 * Glass.Spill, area.Height - 10 + Glass.Spill);
+            behind = Glass.Capture(captured);   // null when the screen is locked: plain dark glass
 
             CityWeather(owner.Config.taskbar.city);
             Volume();
@@ -113,73 +113,11 @@ namespace NeatWindows
 
         // ---- The glass
 
-        void Capture(Rect area)
-        {
-            double scale;
-            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
-            captured = new Rect(area.Right - 10 - PanelWidth - Spill, area.Top, PanelWidth + 2 * Spill, area.Height - 10 + Spill);
-            try
-            {
-                using (var bitmap = new System.Drawing.Bitmap((int)(captured.Width * scale), (int)(captured.Height * scale)))
-                {
-                    using (var g = System.Drawing.Graphics.FromImage(bitmap))
-                        g.CopyFromScreen((int)(captured.X * scale), (int)(captured.Y * scale), 0, 0, bitmap.Size);
-                    IntPtr h = bitmap.GetHbitmap();
-                    try
-                    {
-                        behind = Imaging.CreateBitmapSourceFromHBitmap(h, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        behind.Freeze();
-                    }
-                    finally { DeleteObject(h); }
-                }
-            }
-            catch (System.ComponentModel.Win32Exception) { }   // the screen is locked: plain dark glass
-        }
-
-        // The picture behind, blurred, placed so that it lines up with the real screen. zoom bends it like a lens.
-        UIElement Picture(double height, double blur, double zoom)
-        {
-            double top = SystemParameters.WorkArea.Bottom - 10 - height;
-            var image = new Image { Source = behind, Width = captured.Width, Height = captured.Height, Stretch = Stretch.Fill };
-            if (blur > 0) image.Effect = new BlurEffect { Radius = blur, KernelType = KernelType.Gaussian };
-            image.RenderTransform = new ScaleTransform(zoom, zoom, Spill + PanelWidth / 2, top - captured.Top + height / 2);
-            var canvas = new Canvas();
-            Canvas.SetLeft(image, -Spill);
-            Canvas.SetTop(image, captured.Top - top);
-            canvas.Children.Add(image);
-            return canvas;
-        }
-
         void PaintGlass(double height)
         {
-            glass.Children.Clear();
-            if (height <= 0) return;
-            var whole = new RectangleGeometry(new Rect(0, 0, PanelWidth, height), Round, Round);
-            glass.Clip = whole;
-            if (behind != null)
-            {
-                glass.Children.Add(Picture(height, 34, 1.04));
-                var rim = new Grid
-                {
-                    Clip = new CombinedGeometry(GeometryCombineMode.Exclude, whole,
-                        new RectangleGeometry(new Rect(11, 11, PanelWidth - 22, Math.Max(0, height - 22)), Round - 11, Round - 11))
-                };
-                rim.Children.Add(Picture(height, 7, 1.13));
-                glass.Children.Add(rim);
-            }
-            glass.Children.Add(new Border { Background = Theme.Frozen(Color.FromArgb(105, 22, 24, 32)) });
-            glass.Children.Add(new Border { Background = Shine(45, 0, 0.45, 0) });
-            glass.Children.Add(new Border { CornerRadius = new CornerRadius(Round), BorderThickness = new Thickness(1.4), BorderBrush = Shine(170, 22, 0.5, 90) });
-        }
-
-        // Light from a corner: white, strongest at the start, weak in the middle.
-        static LinearGradientBrush Shine(byte start, byte middle, double at, byte end)
-        {
-            var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(start, 255, 255, 255), 0));
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(middle, 255, 255, 255), at));
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(end, 255, 255, 255), 1));
-            return brush;
+            Rect area = SystemParameters.WorkArea;
+            var pane = new Rect(area.Right - 10 - PanelWidth, area.Bottom - 10 - height, PanelWidth, Math.Max(0, height));
+            Glass.Paint(glass, behind, captured, pane, Round, Color.FromArgb(105, 22, 24, 32));
         }
 
         // ---- Building blocks
@@ -202,8 +140,8 @@ namespace NeatWindows
         {
             return new Border
             {
-                Child = child, Background = Glass, CornerRadius = new CornerRadius(18), Padding = new Thickness(14, 11, 14, 12),
-                BorderThickness = new Thickness(1), BorderBrush = Shine(70, 12, 0.5, 34), Margin = new Thickness(0, 0, 0, 10)
+                Child = child, Background = Pane, CornerRadius = new CornerRadius(18), Padding = new Thickness(14, 11, 14, 12),
+                BorderThickness = new Thickness(1), BorderBrush = Glass.Shine(70, 12, 0.5, 34), Margin = new Thickness(0, 0, 0, 10)
             };
         }
 
