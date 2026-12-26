@@ -10,7 +10,11 @@ Small dots just under the top right corner of every screen (choose which under *
 | Blue, C or Co | Claude or Codex has finished | click it, switch to the editor, or send the next prompt |
 | Grey with a number | Notifications from other programs | click it (opens the action centre) or clear them there |
 
-A game in exclusive full screen covers the dots on its own screen; the other screens still show them. Borderless full screen should not cover them.
+**Notifications cannot be shown over exclusive fullscreen.** A game in that mode covers the dots on its own screen; the other screens still show them. Borderless full screen should not cover them.
+
+## Sounds
+
+Each kind has its own tune and volume. Under **Sounds**, pick from 14 tunes and set the volume from 0 (silent) to 100 %. A tune plays when a dot comes or its number grows. The same one is not played again for 10 seconds (3 to 60 under **Sounds**), and when several come at once only the most important plays. Discord and other programs may still play their own sounds.
 
 ## Discord
 
