@@ -82,6 +82,11 @@ $files += $zip
 "NeatWindows $version is ready in $to"
 
 if ($publish) {
-    gh release create $tag @files --repo $repo --title "NeatWindows $version" --notes $notes
-    if ($LASTEXITCODE) { throw 'GitHub did not take it' }
+    # As a file: Windows PowerShell breaks an argument with double quotes in it into pieces.
+    $notesFile = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($notesFile, $notes)
+        gh release create $tag @files --repo $repo --title "NeatWindows $version" --notes-file $notesFile
+        if ($LASTEXITCODE) { throw 'GitHub did not take it' }
+    } finally { Remove-Item $notesFile }
 }
