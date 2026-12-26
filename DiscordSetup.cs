@@ -1,10 +1,12 @@
 // The guide that connects the Discord app, one step at a time with a picture of each. What is typed
-// is checked before going on, so a wrong ID or link is noticed at once. The pictures are drawn here,
-// simplified, with the thing to click ringed.
+// is checked before going on, so a wrong ID or link is noticed at once. Each picture has the thing to
+// click ringed.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -12,6 +14,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace NeatWindows
@@ -44,9 +47,9 @@ namespace NeatWindows
             this.people = people; this.setPeople = setPeople;
             Title = "Connect Discord";
             Icon = AppIcon.Window();
-            Width = 600;
-            Height = 700;
-            MinWidth = 560;
+            Width = 920;
+            Height = 820;
+            MinWidth = 600;
             MinHeight = 480;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
@@ -152,20 +155,15 @@ namespace NeatWindows
                 catch (System.ComponentModel.Win32Exception) { owner.Tell("The browser could not be opened. Go to " + Portal); }
             };
             Put(open);
-            Picture("discord.com/developers/applications",
-                Bar(Text("Applications", 18, true), Ringed(Fake("New Application", Blue))),
-                Text("A list of your applications. It may be empty.", 12, false));
+            Shots("The page that opens. New Application is at the top right.", "new-application");
             Tip("This is only for signing in your own copy. It is free, and you do not need to know any programming.");
         }
 
         void NewApplication()
         {
             Say("Click New Application at the top right. Type any name, such as NeatWindows, tick the box to accept Discord's terms and click Create.");
-            Picture("Create an application",
-                Label("NAME"), Box("NeatWindows"),
-                Text("\u2611  I agree to the Developer Terms of Service", 12, false),
-                AtRight(Ringed(Fake("Create", Blue))));
-            Tip("Make your own application. One made by someone else may not let you sign in.");
+            Shots("Tick the box (1), then click Create (2).", "create");
+            Tip("Discord may ask if you are human first: tick that box. Make your own application, as one made by someone else may not let you sign in.");
         }
 
         void AddRedirect()
@@ -184,27 +182,21 @@ namespace NeatWindows
             copy.Children.Add(field);
             copy.Children.Add(button);
             Put(copy);
-            Picture("OAuth2",
-                Menu("OAuth2", 1),
-                Label("REDIRECTS"), AtLeft(Ringed(Fake("Add Redirect", Blue), 2)), Ringed(Box(Redirect), 3));
+            Shots("Click OAuth2 (1), then Add Redirect (2), and paste the address in the new line (3).", "add-redirect", "redirect");
             Tip("Type it exactly: http, not https, and no slash at the end.");
         }
 
         void PublicClient()
         {
             Say("Stay on the OAuth2 page. Turn on Public Client, then click Save Changes in the bar that appears at the bottom.");
-            Picture("OAuth2",
-                Bar(Text("Public Client", 14, true), Ringed(Switch(), 1)),
-                Bar(Text("Careful, you have unsaved changes!", 12, false), Ringed(Fake("Save Changes", Green), 2)));
+            Shots("Turn the switch on (1), then click Save Changes (2).", "public-client");
             Tip("If you forget to save, signing in fails at the last step. Come back here if that happens.");
         }
 
         void ApplicationId()
         {
             Say("In the menu on the left, click General Information. Under Application ID click Copy, then paste it in the box here.");
-            Picture("General Information",
-                Menu("General Information", 1),
-                Label("APPLICATION ID"), Text("1234567890123456789", 14, false), AtLeft(Ringed(Fake("Copy", Grey), 2)));
+            Shots("Click General Information (1), then Copy under Application ID (2). Not the Public Key below it.", "application-id");
             var box = new TextBox { Text = app() };
             AutomationProperties.SetName(box, "Application ID");
             Put(box);
@@ -233,9 +225,7 @@ namespace NeatWindows
         void People()
         {
             Say("In the Discord app, open a direct message with the person. Right-click any message in it and choose Copy Message Link. Then add them here.");
-            Picture("Right-click a message",
-                Text("Alex:  see you tonight!", 13, false),
-                AtLeft(Inset("#111214", Text("Reply", 12, false), Text("Copy Text", 12, false), Ringed(Fake("Copy Message Link", Blue)))));
+            Shots("The menu of a message, in the Discord app.", "message-menu");
             var name = new TextBox();
             AutomationProperties.SetName(name, "Person's name");
             var link = new TextBox();
@@ -301,6 +291,8 @@ namespace NeatWindows
             };
             check();
             show();
+            Tip("No Copy Message Link in your menu? In Discord, open User Settings (the cogwheel), choose Developer and turn on Developer Mode.");
+            Shots("User Settings, then Developer.", "developer-mode");
         }
 
         void SignIn()
@@ -367,22 +359,54 @@ namespace NeatWindows
             t.SetResourceReference(TextBlock.ForegroundProperty, good ? "Accent" : "Warn");
         }
 
-        // ---- The pictures, in the colours of Discord's dark pages whatever our theme is
+        // ---- The pictures: cut from screenshots of Discord with nothing personal in them (pictures\),
+        // and built into the program. The last step has no screenshot and is drawn.
 
-        const string Blue = "#5865F2", Green = "#248046", Grey = "#4E5058";
+        const string Blue = "#5865F2";
 
         static Brush Paint(string colour) { return Theme.Frozen((Color)ColorConverter.ConvertFromString(colour)); }
+
+        static Image Shot(string name)
+        {
+            var picture = new BitmapImage();
+            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name + ".png"))
+            {
+                picture.BeginInit();
+                picture.CacheOption = BitmapCacheOption.OnLoad;
+                picture.StreamSource = stream;
+                picture.EndInit();
+            }
+            // Never larger than it was taken, so that it stays sharp.
+            return new Image
+            {
+                Source = picture, MaxWidth = picture.PixelWidth, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+        }
+
+        void Shots(string about, params string[] names)
+        {
+            var inside = new StackPanel();
+            foreach (string name in names) inside.Children.Add(Shot(name));
+            Frame(about, inside);
+        }
 
         void Picture(string heading, params UIElement[] parts)
         {
             var inside = new StackPanel();
-            TextBlock top = Text(heading, 11, false);
-            top.Opacity = 0.6;
-            inside.Children.Add(top);
             foreach (UIElement part in parts) inside.Children.Add(part);
+            Frame(heading, inside);
+        }
+
+        void Frame(string heading, StackPanel inside)
+        {
+            TextBlock top = Text(heading, 12, false);
+            top.Margin = new Thickness();
+            top.Opacity = 0.7;
+            inside.Children.Insert(0, top);
             var frame = new Border
             {
-                Background = Paint("#313338"), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 8, 14, 12),
+                Background = Paint("#313338"), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 12),
                 Child = inside, IsHitTestVisible = false, Focusable = false, Margin = new Thickness(0, 12, 0, 4)
             };
             AutomationProperties.SetName(frame, "Picture");
@@ -398,18 +422,6 @@ namespace NeatWindows
             };
         }
 
-        static TextBlock Label(string words)
-        {
-            TextBlock t = Text(words, 10, true);
-            t.Opacity = 0.7;
-            return t;
-        }
-
-        static Border Box(string words)
-        {
-            return new Border { Background = Paint("#1E1F22"), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 1, 8, 6), Child = Text(words, 13, false), Margin = new Thickness(0, 4, 0, 0) };
-        }
-
         static Border Fake(string words, string colour)
         {
             TextBlock t = Text(words, 12, true);
@@ -417,51 +429,19 @@ namespace NeatWindows
             return new Border { Background = Paint(colour), CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 5, 12, 5), Child = t };
         }
 
-        static Border Switch()
-        {
-            var knob = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(3) };
-            return new Border { Width = 44, Height = 24, CornerRadius = new CornerRadius(12), Background = Paint(Green), Child = knob };
-        }
-
-        // The thing to click: a yellow ring and an arrow beside it, numbered where there are several.
-        static FrameworkElement Ringed(FrameworkElement what, int number = 0)
+        // The thing to click: a yellow ring and an arrow beside it.
+        static FrameworkElement Ringed(FrameworkElement what)
         {
             var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
             what.Margin = new Thickness();
             line.Children.Add(new Border { BorderBrush = Paint("#FFD23F"), BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(7), Padding = new Thickness(2), Child = what });
-            TextBlock arrow = Text(number == 0 ? "\u2190 here" : "\u2190 " + number, 13, true);
+            TextBlock arrow = Text("\u2190 here", 13, true);
             arrow.Foreground = Paint("#FFD23F");
             arrow.Margin = new Thickness(6, 0, 0, 0);
             line.Children.Add(arrow);
             return line;
         }
 
-        static FrameworkElement AtLeft(FrameworkElement e) { e.HorizontalAlignment = HorizontalAlignment.Left; return e; }
         static FrameworkElement AtRight(FrameworkElement e) { e.HorizontalAlignment = HorizontalAlignment.Right; return e; }
-
-        static FrameworkElement Bar(FrameworkElement left, FrameworkElement right)
-        {
-            var line = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
-            DockPanel.SetDock(right, Dock.Right);
-            line.Children.Add(right);
-            line.Children.Add(left);
-            return line;
-        }
-
-        static Border Inset(string colour, params UIElement[] parts)
-        {
-            var inside = new StackPanel();
-            foreach (UIElement part in parts) inside.Children.Add(part);
-            return new Border { Background = Paint(colour), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 4, 10, 8), Child = inside, Margin = new Thickness(0, 6, 0, 0) };
-        }
-
-        // The portal's menu on the left, with one entry to click.
-        static FrameworkElement Menu(string pick, int number)
-        {
-            var all = new List<UIElement>();
-            foreach (string each in new[] { "General Information", "Installation", "OAuth2", "Bot" })
-                all.Add(each == pick ? (UIElement)Ringed(Fake(each, Grey), number) : Text(each, 12, false));
-            return AtLeft(Inset("#2B2D31", all.ToArray()));
-        }
     }
 }
