@@ -1,0 +1,110 @@
+# The taskbar looks, on Windows 10 and 11: clear and blurred change it, normal, an exit and a killed program
+# put it back (-part look); it survives a restart of Explorer and a change between light and dark (-part shell:
+# this disturbs the whole desktop). The settings must lie beside the program for this, so it runs its own copy in a
+# folder of its own. Close the running NeatWindows first. Pictures go to %TEMP%\neatwindows-taskbar.
+param([ValidateSet('look', 'shell')][string]$part = 'look', [string]$exe = "$PSScriptRoot\NeatWindows-test.exe")
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Bar {
+  [StructLayout(LayoutKind.Sequential)] public struct RC { public int L, T, R, B; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RC r);
+  [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static IntPtr Window() { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null); }
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  public static RC Place() { RC r; GetWindowRect(Window(), out r); return r; }
+  public static uint Explorer() { uint p; GetWindowThreadProcessId(Window(), out p); return p; }
+}
+"@
+[Bar]::SetProcessDPIAware() | Out-Null
+if (Get-Process NeatWindows -ErrorAction Ignore) { 'SKIPPED: close the running NeatWindows first'; exit 2 }
+$work = Join-Path $env:TEMP 'neatwindows-taskbar'
+New-Item -ItemType Directory -Force $work | Out-Null
+Get-ChildItem $work -File | Remove-Item
+$copy = "$work\NeatWindows-bar.exe"; $cfg = "$work\config.json"
+Copy-Item $exe $copy
+$failed = 0
+function Check($what, $ok, $more) { if ($ok) { "ok    $what" } else { "FAIL  $what  $more"; $script:failed++ } }
+# A taskbar that hides itself comes up while the mouse is at the edge of the screen.
+function Show-Bar {
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $t = [Diagnostics.Stopwatch]::StartNew()
+  while (([Bar]::Place()).B -gt $s.Bottom) {
+    if ($t.Elapsed.TotalSeconds -gt 8) { throw 'the taskbar is hidden and does not come up' }
+    [Bar]::SetCursorPos($s.X + [int]($s.Width * 0.6), $s.Bottom - 5) | Out-Null; Start-Sleep -Milliseconds 100
+    [Bar]::SetCursorPos($s.X + [int]($s.Width * 0.6), $s.Bottom - 1) | Out-Null; Start-Sleep -Milliseconds 500
+  }
+}
+# The taskbar where it is empty: a few columns of pixels at the left of the middle and right of it.
+function Look($name) {
+  Show-Bar
+  $r = [Bar]::Place(); $h = $r.B - $r.T; $w = $r.R - $r.L
+  $i = New-Object Drawing.Bitmap $w, $h; $g = [Drawing.Graphics]::FromImage($i)
+  $g.CopyFromScreen($r.L, $r.T, 0, 0, $i.Size); $g.Dispose(); $i.Save("$work\$name.png")
+  $p = foreach ($x in 0.14, 0.2, 0.24, 0.28, 0.7, 0.74, 0.78) { foreach ($y in 0.1, 0.5, 0.9) { $c = $i.GetPixel([int]($w * $x), [int]($h * $y)); ,@($c.R, $c.G, $c.B) } }
+  $i.Dispose(); ,$p
+}
+function Far($a, $b) { $d = 0; for ($i = 0; $i -lt $a.Count; $i++) { foreach ($k in 0..2) { $d += [Math]::Abs($a[$i][$k] - $b[$i][$k]) } }; $d / $a.Count }
+# Waits until the taskbar looks as asked, and returns the last look.
+function Until($name, $test, $seconds = 20) {
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  do { Start-Sleep -Milliseconds 400; $now = Look $name; $good = & $test $now } until ($good -or $t.Elapsed.TotalSeconds -gt $seconds)
+  Start-Sleep -Milliseconds 600; ,(Look $name)
+}
+function Set-Style($style) {
+  $c = if (Test-Path $cfg) { Get-Content $cfg -Raw | ConvertFrom-Json } else { @{ hotkey = @('F24'); folders = @(); taskbar = @{ style = 'normal' } } }
+  $c.taskbar.style = $style
+  [IO.File]::WriteAllText($cfg, ($c | ConvertTo-Json -Depth 9))
+}
+function Start-Copy { Start-Process $copy -PassThru }
+function Stop-Copy { Start-Process $copy '--exit' -Wait; $script:app.WaitForExit(8000) | Out-Null }
+$shellApp = New-Object -ComObject Shell.Application; $shellApp.MinimizeAll(); Start-Sleep 1
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+$light = (Get-ItemProperty $key -ErrorAction Ignore).SystemUsesLightTheme
+$explorer = [Bar]::Explorer()
+$app = $null
+try {
+  $normal = Look 'normal-before'
+  $isNormal = { param($n) (Far $n $normal) -lt 6 }; $notNormal = { param($n) (Far $n $normal) -gt 25 }
+  Set-Style 'clear'; $app = Start-Copy
+  $clear = Until 'clear' $notNormal; Check 'clear changes the taskbar' (& $notNormal $clear) "difference $(Far $clear $normal)"
+  if ($part -eq 'look') {
+    # Behind a clear taskbar a moving wallpaper shows, and then two pictures of it are never the same.
+    Start-Sleep 3; $moving = (Far (Look 'clear-later') $clear) -gt 2
+    if ($moving) { 'note  the wallpaper moves: look at clear.png and blur.png yourself to tell them apart' }
+    Set-Style 'blur'
+    $blur = Until 'blur' { param($n) (Far $n $clear) -gt 5 }; Check 'blur differs from clear and from normal' ((Far $blur $clear) -gt 5 -and (Far $blur $normal) -gt 5) "from clear $(Far $blur $clear), from normal $(Far $blur $normal)"
+    Set-Style 'normal'
+    $now = Until 'normal-again' $isNormal; Check 'normal puts it back' (& $isNormal $now) "difference $(Far $now $normal)"
+    Set-Style 'clear'; $now = Until 'clear-again' $notNormal; Check 'clear works a second time' ((& $notNormal $now) -and ($moving -or (Far $now $clear) -lt 6)) "difference from the first $(Far $now $clear), from normal $(Far $now $normal)"
+    Stop-Copy; $now = Until 'after-exit' $isNormal; Check 'an exit puts it back' (& $isNormal $now) "difference $(Far $now $normal)"
+    $app = Start-Copy; $now = Until 'started-again' $notNormal; Check 'a second start works in the same Explorer' (& $notNormal $now)
+    if ([Environment]::OSVersion.Version.Build -ge 22621 -or (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber -ge 22621) {
+      Stop-Process $app -Force; $now = Until 'after-kill' $isNormal; Check 'killing it puts it back' (& $isNormal $now) "difference $(Far $now $normal)"
+      $app = Start-Copy; $now = Until 'after-kill-started' $notNormal; Check 'and it starts again' (& $notNormal $now)
+    }
+    Check 'Explorer did not restart' ([Bar]::Explorer() -eq $explorer)
+  } else {
+    Stop-Process -Id ([Bar]::Explorer()) -Force
+    $t = [Diagnostics.Stopwatch]::StartNew(); while ((-not [Bar]::Explorer() -or [Bar]::Explorer() -eq $explorer) -and $t.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 300 }
+    Start-Sleep 2; $now = Until 'explorer-restarted' $notNormal 30; Check 'clear returns after Explorer restarts' (& $notNormal $now) "difference $(Far $now $normal)"
+    Add-Type 'using System; using System.Runtime.InteropServices; public static class Tell { [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, int f, int t, out IntPtr r); public static void Theme() { IntPtr r; SendMessageTimeout(new IntPtr(0xffff), 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 2000, out r); } }'
+    $other = if ($light -eq 0) { 1 } else { 0 }
+    Set-ItemProperty $key SystemUsesLightTheme $other; [Tell]::Theme(); Start-Sleep 3
+    $now = Look 'other-theme'; Check 'clear stays after a change of light or dark' ((Far $now $clear) -lt 12) "difference $(Far $now $clear)"
+    Set-Style 'normal'; Start-Sleep 3; $a = Look 'other-theme-normal'
+    Check 'normal is then the new theme' ((Far $a $normal) -gt 25) "difference from the old theme $(Far $a $normal)"
+    Set-ItemProperty $key SystemUsesLightTheme $light; [Tell]::Theme()
+    $now = Until 'theme-back' $isNormal; Check 'and Windows can change it again' (& $isNormal $now) "difference $(Far $now $normal)"
+  }
+} finally {
+  if ($null -ne $light) { Set-ItemProperty $key SystemUsesLightTheme $light }
+  if ($app -and -not $app.HasExited) { Stop-Copy }
+  if ($app -and -not $app.HasExited) { Stop-Process $app -Force }
+  $shellApp.UndoMinimizeAll()
+}
+foreach ($log in "$cfg.errors.log", "$env:LOCALAPPDATA\NeatWindows\taskbar\errors.log") { if (Test-Path $log) { "FAIL  errors in $log"; Get-Content $log -TotalCount 12; $failed++ } }
+"$failed failed; pictures in $work"
+if ($failed) { exit 1 }

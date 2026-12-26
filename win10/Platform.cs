@@ -23,7 +23,11 @@ namespace NeatWindows
         // The Start button is at the left end of the taskbar.
         public static bool StartInMiddle { get { return false; } }
 
-        public static bool TaskbarLooks { get { return true; } }
+        // Windows 10 needs nothing special for these: Taskbar.cs does it.
+        public static bool DressTaskbar(string style) { return false; }
+        public static bool UndressTaskbar() { return false; }
+        public static string TaskbarProblem { get { return null; } }
+        public static void RemoveTaskbarFiles() { }
 
         public static bool IsTrayOverflow(string cls) { return cls == "NotifyIconOverflowWindow"; }
 

@@ -166,6 +166,17 @@ namespace NeatWindows
             }
         }
 
+        // The copy that was just told to exit can take a moment to be gone.
+        static bool OthersRun()
+        {
+            for (int attempt = 0; attempt < 30; attempt++)
+            {
+                if (!Running().Any()) return false;
+                Thread.Sleep(100);
+            }
+            return true;
+        }
+
         // Asks the copy that uses this settings file to exit, and waits until it has.
         static void Stop(string config)
         {
@@ -302,6 +313,9 @@ namespace NeatWindows
             Shortcuts.RemoveStartMenu(StartMenuLink, Self);
             if (Autostart.PointsTo(Self)) Autostart.Remove();
 
+            // Shared by all copies, so only when no other one is running.
+            if (!OthersRun()) Platform.RemoveTaskbarFiles();
+
             // The only record of what is still hidden is never deleted.
             bool keep = !remove || missing.Count > 0;
             if (!keep) DeleteSettings(folder);
@@ -334,7 +348,7 @@ namespace NeatWindows
             DeleteIn(Path.Combine(folder, "icons"), "*.tmp");
             DeleteIn(Path.Combine(folder, "backups"), "config-*.json");
             // Shared by all copies, so only when no other one is running.
-            if (Running().Any()) return;
+            if (OthersRun()) return;
             string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NeatWindows");
             Delete(Path.Combine(data, "discord.token"));
             DeleteIn(Path.Combine(data, "agents"), "*.txt");

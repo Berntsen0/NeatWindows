@@ -188,13 +188,9 @@ namespace NeatWindows
 
             card = Section(body, "Taskbar");
             TaskbarOptions bar = owner.Config.taskbar;
-            if (Platform.TaskbarLooks)
-                Row(card, "Taskbar look", "How the Windows taskbar looks while NeatWindows runs.",
-                    Choice("Taskbar look", new[] { "Normal", "Clear", "Blurred" }, Array.IndexOf(TaskbarOptions.Styles, bar.style),
-                        i => { owner.Config.taskbar.style = TaskbarOptions.Styles[i]; owner.ApplyTaskbar(); owner.SaveSoon(); }));
-            else
-                Row(card, "Taskbar look", "Clear and blurred are not available on this version of Windows 11. TranslucentTB, a separate program, can do it.",
-                    Faint("Normal"));
+            Row(card, "Taskbar look", Platform.TaskbarProblem ?? "How the Windows taskbar looks while NeatWindows runs.",
+                Choice("Taskbar look", new[] { "Normal", "Clear", "Blurred" }, Array.IndexOf(TaskbarOptions.Styles, bar.style),
+                    i => { owner.Config.taskbar.style = TaskbarOptions.Styles[i]; owner.ApplyTaskbar(); owner.SaveSoon(); }));
             Row(card, "Start menu", "Normal is Windows' own. The others open a menu of ours for the Windows key and the Start button.",
                 Choice("Start menu", new[] { "Normal", "Clear", "Blurred", "Liquid glass" }, Array.IndexOf(StartMenu.Styles, bar.start),
                     i => { owner.Config.taskbar.start = StartMenu.Styles[i]; owner.ApplyTaskbar(); owner.SaveSoon(); }));

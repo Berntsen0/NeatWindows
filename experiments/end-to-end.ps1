@@ -67,6 +67,7 @@ function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
 $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
 $shell = New-Object -ComObject Shell.Application; $minimized = $false
 try {
+  Show-Icons
   WaitFor { Find $dummy } | Out-Null
   $shell.MinimizeAll(); $minimized = $true; Start-Sleep 1
   # Drop target: the folder at 600,500.
@@ -101,4 +102,5 @@ try {
   Start-Process $exe -ArgumentList "`"$cfg`" --restore" -Wait   # also after a failure
   foreach ($f in $dummy, $folder, $second) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
   if ($minimized) { $shell.UndoMinimizeALL() }
+  Restore-Icons
 }

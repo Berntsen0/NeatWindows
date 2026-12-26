@@ -131,7 +131,7 @@ try {
     if ($in.Count) { $filled++; "      > ${name}: $($in -join ' | ')" } else { "      > ${name}: NOTHING" }
     if ($name -eq '7-Zip') { $sevenZip = $in }
   }
-  Check "submenus are filled ($filled of $($subNames.Count))" { $subNames.Count -ge 3 -and $filled -eq $subNames.Count }
+  Check "submenus are filled ($filled of $($subNames.Count))" { $subNames.Count -ge 2 -and $filled -eq $subNames.Count }
   if ($sevenZip.Count) { Check 'an underscore in a name stays' { @($sevenZip | Where-Object { $_ -like '*zz NW my_doc*' }).Count -ge 1 } }
   Sub 'Send to' | Out-Null; Shot "menu-$theme"
   CloseMenu

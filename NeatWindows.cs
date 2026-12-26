@@ -1494,11 +1494,12 @@ namespace NeatWindows
             {
                 using (var pipe = new NamedPipeClientStream(".", id, PipeDirection.Out))
                 {
-                    pipe.Connect(3000);
+                    pipe.Connect(15000);   // the other copy may still be starting: slow just after signing in
                     using (var w = new StreamWriter(pipe))
                         foreach (string line in message) w.WriteLine(line);
                 }
             }
+            catch (TimeoutException) { MessageBox.Show("NeatWindows is running but does not answer. Try again in a moment.", "NeatWindows"); }
             catch (Exception ex) { MessageBox.Show(ex.Message, "NeatWindows"); }
         }
 

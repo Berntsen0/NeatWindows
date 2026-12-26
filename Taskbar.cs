@@ -1,5 +1,6 @@
-// Makes the Windows taskbar see-through (not on Windows 11 22H2 and later). Uses an undocumented Windows call; Explorer
-// undoes it now and then (when Start opens, after a restart), so it is applied again and again.
+// Makes the Windows taskbar see-through. Uses an undocumented Windows call; Explorer undoes it now and
+// then (when Start opens, after a restart), so it is applied again and again. Newer versions of
+// Windows 11 need another way: see win11\ExplorerTaskbar.cs.
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -42,16 +43,18 @@ namespace NeatWindows
 
         public static void Apply(string style)
         {
-            if (style == "normal" || !Platform.TaskbarLooks) { Restore(); return; }
+            if (style == "normal") { Restore(); return; }
+            changed = true;
+            if (Platform.DressTaskbar(style)) return;
             var accent = new Accent { State = style == "blur" ? 3 : 2, Flags = 2, Color = 0x01000000 };
             ForEach(h => Set(h, accent));
-            changed = true;
         }
 
         public static void Restore()
         {
             if (!changed) return;
             changed = false;
+            if (Platform.UndressTaskbar()) return;
             ForEach(h =>
             {
                 Set(h, new Accent());

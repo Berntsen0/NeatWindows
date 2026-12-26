@@ -38,6 +38,18 @@ function Show-Desktop {
     Start-Sleep -Milliseconds 300 }   # the minimized window can keep the focus
   Start-Sleep -Milliseconds 400
 }
+# Turns the desktop icons on for a test that drags them; Restore-Icons turns them off again if they were.
+Add-Type 'using System; using System.Runtime.InteropServices; public static class IconList { [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); }'
+function Test-Icons { [IconList]::IsWindowVisible([DesktopView]::List()) }
+function Switch-Icons($on) {
+  if ((Test-Icons) -eq $on) { return }
+  [DesktopView]::ToggleIcons()
+  $t = [Diagnostics.Stopwatch]::StartNew(); while ((Test-Icons) -ne $on -and $t.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 100 }
+  if ((Test-Icons) -ne $on) { throw 'the desktop icons could not be turned on or off' }
+}
+function Show-Icons { $script:iconsWere = Test-Icons; Switch-Icons $true }
+function Restore-Icons { if ($script:iconsWere -eq $false) { Switch-Icons $false } }
+
 function Restore-Windows { if ($script:shellApp) { $script:shellApp.UndoMinimizeALL(); $script:shellApp = $null } }
 
 # ---- The opened folder: a window with the folder's name as its title. Apps in it are found by their name on screen.
@@ -61,6 +73,7 @@ public static class Panel {
       if (p != pid || !IsWindowVisible(h) || (GetWindowLong(h, -20) & 0x80) == 0) return true;
       var c = new StringBuilder(200); GetClassName(h, c, 200);
       if (!c.ToString().StartsWith("HwndWrapper") || GetWindowText(h, c, 200) == 0) return true;
+      if (c.ToString().StartsWith("NeatWindows ")) return true;   // such as the count of unread notifications
       found = h; return false; }, IntPtr.Zero);
     return found; }
   public static RC Rect(IntPtr h) { RC r; GetWindowRect(h, out r); return r; }

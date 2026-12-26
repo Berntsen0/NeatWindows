@@ -39,8 +39,25 @@ namespace NeatWindows
             }
         }
 
-        // From build 22621 Windows draws its own background over the taskbar, so clear and blur do nothing.
-        public static bool TaskbarLooks { get { return WindowsVersion.Build < 22621; } }
+        // From build 22621 Windows draws its own background over the taskbar, so the way of Taskbar.cs does
+        // nothing. These say whether they did it.
+        static bool DrawnByXaml { get { return WindowsVersion.Build >= 22621; } }
+
+        public static bool DressTaskbar(string style)
+        {
+            if (DrawnByXaml) ExplorerTaskbar.Apply(style);
+            return DrawnByXaml;
+        }
+
+        public static bool UndressTaskbar()
+        {
+            if (DrawnByXaml) ExplorerTaskbar.Restore();
+            return DrawnByXaml;
+        }
+
+        public static string TaskbarProblem { get { return ExplorerTaskbar.Problem; } }
+
+        public static void RemoveTaskbarFiles() { ExplorerTaskbar.RemoveFiles(); }
 
         public static bool IsTrayOverflow(string cls) { return cls == "TopLevelWindowForOverflowXamlIsland"; }
     }
