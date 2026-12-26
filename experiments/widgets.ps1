@@ -329,6 +329,7 @@ try {
   Type-Guide 'Application ID' '123456789012345678'
   Check 'and takes a right one' { (In-Guide 'Next').Current.IsEnabled -and ((Config).widgets | Where-Object kind -eq 'discord').options.app -eq '123456789012345678' }
   Shot-Guide 'guide-5'; Do-Guide 'Next'
+  Shot-Guide 'guide-developer'; Do-Guide 'Next'
   Type-Guide 'Message link' 'https://discord.com/channels/111111111111111111/222222222222222222'
   Check 'a link from a server is refused' { -not (In-Guide 'Add person').Current.IsEnabled }
   Type-Guide "Person's name" 'Alex'

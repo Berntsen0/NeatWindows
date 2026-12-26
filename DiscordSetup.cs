@@ -26,7 +26,7 @@ namespace NeatWindows
         static readonly string[] Titles =
         {
             "Open the Developer Portal", "Make an application", "Add the redirect address", "Turn on Public Client",
-            "Paste the Application ID", "Choose the people", "Sign in"
+            "Paste the Application ID", "Turn on Developer Mode", "Choose the people", "Sign in"
         };
 
         readonly Controller owner;
@@ -99,7 +99,7 @@ namespace NeatWindows
                 Draw();
             };
             // Someone who has done the first part is taken to where they got to.
-            if (ValidId(app())) step = Items().Count > 0 ? 6 : 5;
+            if (ValidId(app())) step = Items().Count > 0 ? 7 : 5;
             watch.Tick += delegate { if (status != null) status(); };
             watch.Start();
             Closed += delegate { watch.Stop(); };
@@ -138,7 +138,8 @@ namespace NeatWindows
             else if (step == 2) AddRedirect();
             else if (step == 3) PublicClient();
             else if (step == 4) ApplicationId();
-            else if (step == 5) People();
+            else if (step == 5) DeveloperMode();
+            else if (step == 6) People();
             else SignIn();
         }
 
@@ -216,6 +217,15 @@ namespace NeatWindows
             check();
         }
 
+        void DeveloperMode()
+        {
+            Say("This is in the Discord app, not the browser. Click the cogwheel at the bottom left, beside your name, to open User Settings.");
+            Shots("The cogwheel (1).", "cogwheel");
+            Say("Scroll to the bottom of the menu on the left and click Developer. Then turn on Developer Mode, and close the settings.");
+            Shots("Developer (2), then the Developer Mode switch (3).", "developer-mode");
+            Tip("Already on? Then just click Next.");
+        }
+
         // What is under People now, one "name = link" each.
         List<string> Items()
         {
@@ -291,8 +301,7 @@ namespace NeatWindows
             };
             check();
             show();
-            Tip("No Copy Message Link in your menu? In Discord, open User Settings (the cogwheel), choose Developer and turn on Developer Mode.");
-            Shots("User Settings, then Developer.", "developer-mode");
+            Tip("No Copy Message Link in your menu? Go back a step and turn on Developer Mode.");
         }
 
         void SignIn()

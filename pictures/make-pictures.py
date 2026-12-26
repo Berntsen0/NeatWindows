@@ -82,6 +82,12 @@ im.paste(menu, (520, 270))
 ring(ImageDraw.Draw(im), (523, 530, 663, 558))
 im.crop((262, 160, 720, 580)).save(out + '/message-menu.png', optimize=True)
 
+# The cogwheel beside the name, with the buttons next to it taken from the frame.
+im = shell()
+im.paste(frame(89).crop((150, 682, 250, 706)), (150, 682))
+ring(ImageDraw.Draw(im), (224, 681, 250, 707), 1)
+im.crop((0, 600, 420, 720)).save(out + '/cogwheel.png', optimize=True)
+
 whole = frame(96)
 im = Image.eval(shell(), lambda v: v // 3); d = ImageDraw.Draw(im)
 d.rounded_rectangle((174, 48, 1106, 670), radius=10, fill=whole.getpixel((700, 400)))
@@ -90,5 +96,5 @@ im.paste(whole.crop((184, 140, 332, 612)), (184, 140))     # the menu of the set
 im.paste(whole.crop((350, 56, 1100, 230)), (350, 56))      # the Developer page
 d = ImageDraw.Draw(im)
 person(d, 207, 80, 16); d.text((232, 80), 'You', font=font(14, True), fill=WHITE, anchor='lm')
-ring(d, (184, 563, 332, 592), 1); ring(d, (920, 126, 962, 150), 2)
+ring(d, (184, 563, 332, 592), 2); ring(d, (920, 126, 962, 150), 3)
 im.crop((174, 48, 1106, 670)).save(out + '/developer-mode.png', optimize=True)
