@@ -64,7 +64,8 @@ namespace NeatWindows
         public static Brush Text { get; private set; }
         public static Brush Faint { get; private set; }         // less important text
         public static Brush Hover { get; private set; }
-        public static readonly Brush Hit = Frozen(Color.FromArgb(1, 255, 255, 255));   // unseen, but can be clicked
+        // Unseen, but can be clicked. Black: white makes a dark wallpaper visibly lighter behind it.
+        public static readonly Brush Hit = Frozen(Color.FromArgb(1, 0, 0, 0));
         public static readonly Brush Plate = Frozen(Color.FromArgb(170, 18, 20, 24));  // behind white names on the wallpaper
 
         // Suggested folder colours. Not the only ones allowed.

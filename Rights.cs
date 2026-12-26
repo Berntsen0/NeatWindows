@@ -90,6 +90,20 @@ namespace NeatWindows
             finally { if (token != IntPtr.Zero) CloseHandle(token); }
         }
 
+        // Is this user an administrator who runs this without those rights? Then the administrator question only asks for
+        // a yes. Others have to sign in as somebody else, and what is started then has that person's Recycle Bin.
+        public static bool OwnAdministrator
+        {
+            get
+            {
+                IntPtr token, info = Marshal.AllocHGlobal(4);
+                int size;
+                if (!OpenProcessToken(GetCurrentProcess(), Query, out token)) { Marshal.FreeHGlobal(info); return false; }
+                try { return GetTokenInformation(token, 18 /* TokenElevationType */, info, 4, out size) && Marshal.ReadInt32(info) == 3 /* limited */; }
+                finally { Marshal.FreeHGlobal(info); CloseHandle(token); }
+            }
+        }
+
         static int OwnLevel()
         {
             IntPtr token;

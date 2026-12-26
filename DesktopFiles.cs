@@ -233,7 +233,7 @@ namespace NeatWindows
         }
 
         // ---- Icons for all users of the PC. Only an administrator can change those, so Windows is asked to run
-        // a second copy as administrator, which does nothing else: NeatWindows.exe --hide|--show files...
+        // a second copy as administrator, which does nothing else: NeatWindows.exe --hide|--show|--recycle files...
 
         static bool ForAll(string path)
         {
@@ -242,31 +242,54 @@ namespace NeatWindows
             catch (PathTooLongException) { return false; }
         }
 
+        // A deleted file keeps its rights in the Recycle Bin, as C:\$Recycle.Bin\<user>\$R<something>.
+        static bool InBin(string path)
+        {
+            return path.IndexOf(@":\$Recycle.Bin\", StringComparison.OrdinalIgnoreCase) == 1 && path.LastIndexOf(@"\$R", StringComparison.OrdinalIgnoreCase) > 14;
+        }
+
         // Could an administrator still hide (or show) this file?
         public static bool CanAsk(string path, bool hide)
         {
-            return ForAll(path) && Exists(path) && IsHidden(path) != hide;
+            return (ForAll(path) || !hide && InBin(path)) && Exists(path) && IsHidden(path) != hide;
         }
 
         // What that second copy does.
         public static void AsAdministrator(string[] args)
         {
-            foreach (string path in args.Skip(1).Where(p => ForAll(p) && Exists(p))) TrySetHidden(path, args[0] == "--hide");
+            foreach (string path in args.Skip(1).Where(Exists))
+                if (args[0] == "--show" && InBin(path)) TrySetHidden(path, false);
+                else if (!ForAll(path)) continue;
+                else if (args[0] != "--recycle") TrySetHidden(path, args[0] == "--hide");
+                else
+                {
+                    // Shown first, so that it is not hidden when somebody restores it from the bin.
+                    bool hidden = IsHidden(path);
+                    if (TrySetHidden(path, false) && !Recycle(path, IntPtr.Zero) && hidden) TrySetHidden(path, true);
+                }
         }
 
         // Asks once for all of them, and waits for the answer. Look at the files to see what came of it.
         public static void Ask(bool hide, IEnumerable<string> paths)
         {
             List<string> some = paths.Where(p => CanAsk(p, hide)).ToList();
-            if (some.Count == 0) return;
+            Start(hide ? "--hide" : "--show", some, 30000);
+            foreach (string path in some.Where(p => !CanAsk(p, hide))) Refresh(path);
+        }
+
+        // Deletes hidden icons for all users, with one question.
+        public static void AskToRecycle(List<string> paths) { Start("--recycle", paths, 120000); }
+
+        static void Start(string what, List<string> paths, int wait)
+        {
+            if (paths.Count == 0) return;
             try
             {
                 using (Process p = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName,
-                    (hide ? "--hide" : "--show") + string.Concat(some.Select(s => " \"" + s + "\"").ToArray())) { UseShellExecute = true, Verb = "runas" }))
-                    if (p != null) p.WaitForExit(30000);
+                    what + string.Concat(paths.Select(s => " \"" + s + "\"").ToArray())) { UseShellExecute = true, Verb = "runas" }))
+                    if (p != null) p.WaitForExit(wait);
             }
             catch (Win32Exception) { }   // the answer was no
-            foreach (string path in some.Where(p => !CanAsk(p, hide))) Refresh(path);
         }
 
         // Before asking to hide files: a crash must not lose track of them.

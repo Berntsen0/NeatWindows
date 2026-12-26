@@ -239,7 +239,6 @@ namespace NeatWindows
             var holder = new Border
             {
                 Width = body.Width, Height = body.Height, Padding = new Thickness(12),
-                Background = Theme.Hit,      // so that the whole widget can be dragged and right-clicked
                 Child = inside, LayoutTransform = new ScaleTransform(widget.scale / 100.0, widget.scale / 100.0),
                 ClipToBounds = true
             };
@@ -250,6 +249,8 @@ namespace NeatWindows
             if (widget.back == "none" && context.Paper == null)
                 holder.Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Direction = 270, Opacity = 0.9,
                     Color = context.InkColor.R > 128 ? Colors.Black : Colors.White };
+            // So that the whole widget can be dragged and right-clicked. Not on the holder: its shadow would show.
+            whole.Children.Add(new Border { Background = Theme.Hit });
             whole.Children.Add(holder);
             return whole;
         }

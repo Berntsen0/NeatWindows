@@ -23,7 +23,7 @@ using Forms = System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("NeatWindows")]
 [assembly: System.Reflection.AssemblyProduct("NeatWindows")]
-[assembly: System.Reflection.AssemblyVersion("0.7.2.0")]
+[assembly: System.Reflection.AssemblyVersion("0.7.3.0")]
 
 namespace NeatWindows
 {
@@ -1239,17 +1239,32 @@ namespace NeatWindows
         public List<string> Delete(Folder folder, List<string> apps, IntPtr window)
         {
             var gone = new List<string>();
-            foreach (string app in apps.Where(a => DesktopFiles.OnDesktop(a)))
-            {
+            var hidden = new List<string>();   // in the Recycle Bin
+            List<string> files = apps.Where(a => DesktopFiles.OnDesktop(a)).ToList();
+            foreach (string app in files)
                 if (DesktopFiles.Exists(app) && !config.ids.ContainsKey(app)) config.ids[app] = FileIds.Of(app);
-                if (!DesktopFiles.Recycle(app, window)) continue;
+            // Hidden icons for all users: an administrator has to show them as well as delete them.
+            List<string> shared = Rights.OwnAdministrator ? files.Where(f => DesktopFiles.CanAsk(f, false)).ToList() : new List<string>();
+            DesktopFiles.AskToRecycle(shared);
+            foreach (string app in files)
+            {
+                if (shared.Contains(app) ? DesktopFiles.Exists(app) : !DesktopFiles.Recycle(app, window)) continue;
                 gone.Add(app);
                 foreach (Folder f in config.folders) f.apps.RemoveAll(a => string.Equals(a, app, StringComparison.OrdinalIgnoreCase));
-                DesktopFiles.Unhide(config, app);   // in the bin, so that it is visible if it is restored
+                // In the bin, so that it is visible if it is restored.
+                string id;
+                if (!DesktopFiles.Unhide(config, app) && config.ids.TryGetValue(app, out id)) hidden.Add(FileIds.Find(id));
                 config.hidden.RemoveAll(h => string.Equals(h, app, StringComparison.OrdinalIgnoreCase));
             }
             Save();
             Changed(folder);
+            hidden.RemoveAll(h => h == null || !DesktopFiles.CanAsk(h, false));
+            if (hidden.Count > 0)
+                Ask(false, hidden, () =>
+                {
+                    if (hidden.Any(h => DesktopFiles.CanAsk(h, false)))
+                        Tell("Deleted, but still hidden in the Recycle Bin, as only an administrator can change that. You will not see it if you restore it.");
+                });
             return gone;
         }
 
@@ -1330,7 +1345,7 @@ namespace NeatWindows
             return string.Join(", ", files.Select(f => Path.GetFileNameWithoutExtension(f)).ToArray());
         }
 
-        // Waits for Windows' administrator question on a thread of its own: the mouse hook must keep answering.
+        // Waits for Windows' administrator question on a thread of its own, so that the folders keep working.
         void Ask(bool hide, List<string> files, Action then)
         {
             Dispatcher ui = Application.Current.Dispatcher;
@@ -1522,7 +1537,7 @@ namespace NeatWindows
                 return;
             }
             // Run as administrator by DesktopFiles.Ask.
-            if (args.Length > 1 && (args[0] == "--hide" || args[0] == "--show"))
+            if (args.Length > 1 && (args[0] == "--hide" || args[0] == "--show" || args[0] == "--recycle"))
             {
                 DesktopFiles.AsAdministrator(args);
                 return;
