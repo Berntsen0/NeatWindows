@@ -159,6 +159,36 @@ namespace NeatWindows
             }
         }
 
+        // ---- For Install.cs ----------------------------------------------------------------------
+
+        public static void WriteStartMenu(string path, string exe, string icon)
+        {
+            Save(path, new Link { Target = exe, Arguments = "", Description = StartMenuMarker(exe), Icon = icon });
+        }
+
+        public static void RemoveStartMenu(string path, string exe)
+        {
+            Link link = Read(path);
+            if (link != null && string.Equals(link.Description, StartMenuMarker(exe), StringComparison.OrdinalIgnoreCase)) File.Delete(path);
+        }
+
+        static string StartMenuMarker(string exe) { return "NeatWindows in " + Path.GetDirectoryName(exe); }
+
+        // The Send to entry and the desktop menu entry, if they are those of this settings file and program.
+        public static void RemoveFromMenus(string exe)
+        {
+            string sendTo = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "New NeatWindows folder.lnk");
+            Link link = Read(sendTo);
+            if (link != null && link.Description == SendToMarker && link.Arguments.StartsWith("\"" + ConfigPath + "\"", StringComparison.OrdinalIgnoreCase))
+                File.Delete(sendTo);
+
+            const string menu = @"Software\Classes\DesktopBackground\Shell\NeatWindows";
+            bool ours;
+            using (var command = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(menu + @"\command"))
+                ours = command != null && ((command.GetValue("") as string) ?? "").StartsWith("\"" + exe + "\"", StringComparison.OrdinalIgnoreCase);
+            if (ours) Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(menu, false);
+        }
+
         static bool Opens(string key, Folder f) { return key != null && (key == f.id || key == f.name); }
 
         // Finds the folder's shortcut. If it was renamed in Explorer, the folder takes the new name.

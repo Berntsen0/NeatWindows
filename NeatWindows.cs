@@ -1376,21 +1376,38 @@ namespace NeatWindows
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "NeatWindows";
 
-        static string Command { get { return "\"" + Process.GetCurrentProcess().MainModule.FileName + "\""; } }
-
         public static bool On
         {
-            get
-            {
-                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
-                    return key != null && string.Equals(key.GetValue(Name) as string, Command, StringComparison.OrdinalIgnoreCase);
-            }
+            get { return PointsTo(Process.GetCurrentProcess().MainModule.FileName); }
             set
             {
-                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
-                    if (value) key.SetValue(Name, Command);
-                    else key.DeleteValue(Name, false);
+                if (value) Set(Process.GetCurrentProcess().MainModule.FileName);
+                else Remove();
             }
+        }
+
+        // The program that starts at sign-in, or null.
+        public static string Target()
+        {
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+            {
+                string command = key == null ? null : key.GetValue(Name) as string;
+                return command == null ? null : command.Trim('"');
+            }
+        }
+
+        public static bool PointsTo(string exe) { return string.Equals(Target(), exe, StringComparison.OrdinalIgnoreCase); }
+
+        public static void Set(string exe)
+        {
+            using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+                key.SetValue(Name, "\"" + exe + "\"");
+        }
+
+        public static void Remove()
+        {
+            using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+                key.DeleteValue(Name, false);
         }
     }
 
@@ -1399,6 +1416,7 @@ namespace NeatWindows
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
         // NeatWindows.exe [config.json] [--folder ID [files...]] [--new [files...]] [--settings] [--restore] [--examples] [--exit] | --agent claude
+        // Or --install and --uninstall: see Install.cs.
         [STAThread]
         static void Main(string[] args)
         {
@@ -1408,16 +1426,18 @@ namespace NeatWindows
                 AgentSignals.Hook(args[1]);
                 return;
             }
+            if (args.Length > 0 && (args[0] == "--install" || args[0] == "--uninstall"))
+            {
+                Environment.ExitCode = Installer.Run(args);
+                return;
+            }
             string path = args.Length > 0 && !args[0].StartsWith("--")
                 ? Path.GetFullPath(args[0])
                 : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json");
             string[] message = args.SkipWhile(a => !a.StartsWith("--")).ToArray();
 
             // One running copy per config file.
-            string id;
-            using (var md5 = System.Security.Cryptography.MD5.Create())
-                id = "NeatWindows." + Process.GetCurrentProcess().SessionId + "."
-                    + BitConverter.ToString(md5.ComputeHash(Encoding.UTF8.GetBytes(path.ToLowerInvariant()))).Replace("-", "");
+            string id = IdFor(path);
             bool first;
             using (new Mutex(true, id, out first))
             {
@@ -1459,7 +1479,14 @@ namespace NeatWindows
             }
         }
 
-        static void Send(string id, string[] message)
+        public static string IdFor(string configPath)
+        {
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+                return "NeatWindows." + Process.GetCurrentProcess().SessionId + "."
+                    + BitConverter.ToString(md5.ComputeHash(Encoding.UTF8.GetBytes(configPath.ToLowerInvariant()))).Replace("-", "");
+        }
+
+        public static void Send(string id, string[] message)
         {
             AllowSetForegroundWindow(-1);
             try
