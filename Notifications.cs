@@ -31,18 +31,37 @@ namespace NeatWindows
         public bool hideBanners { get; set; }   // Windows' own banners, while NeatWindows runs
         public string app { get; set; }         // Discord application ID; empty takes the Discord widget's
         public string people { get; set; }      // whose direct messages; empty takes the Discord widget's
+        public bool sound { get; set; }         // a tune when a dot comes or its number grows
+        public int soundPause { get; set; }     // seconds before the same tune is heard again
+        public Dictionary<string, string> tunes { get; set; }   // by kind of dot; else its own
+        public Dictionary<string, int> volumes { get; set; }    // in percent, by kind of dot
         public List<string> screensOff { get; set; }   // device names of the screens without dots
         public Dictionary<string, int> bannersBefore { get; set; }   // what Windows had, to put back
 
-        public NotificationOptions() { on = claude = codex = others = hideBanners = true; }
+        public NotificationOptions() { on = claude = codex = others = hideBanners = sound = true; soundPause = 10; }
 
         public NotificationOptions Check()
         {
             app = (app ?? "").Trim();
             people = (people ?? "").Trim();
             screensOff = screensOff ?? new List<string>();
+            tunes = tunes ?? new Dictionary<string, string>();
+            volumes = volumes ?? new Dictionary<string, int>();
+            soundPause = Math.Max(3, Math.Min(60, soundPause));
             bannersBefore = new Dictionary<string, int>(bannersBefore ?? new Dictionary<string, int>(), StringComparer.OrdinalIgnoreCase);
             return this;
+        }
+
+        internal string TuneOf(Chime kind)
+        {
+            string name;
+            return tunes.TryGetValue(kind.ToString(), out name) ? name : Sounds.Default(kind);
+        }
+
+        internal int VolumeOf(Chime kind)
+        {
+            int volume;
+            return volumes.TryGetValue(kind.ToString(), out volume) ? Math.Max(0, Math.Min(100, volume)) : Sounds.DefaultVolume;
         }
     }
 
@@ -53,6 +72,8 @@ namespace NeatWindows
             public string Key, Tip, Mark = "";
             public Color Colour;
             public bool Pulse;
+            public Chime Chime;
+            public int Count = 1;   // how many it stands for
             public Action Click;
         }
 
@@ -80,6 +101,7 @@ namespace NeatWindows
         string drawn = "";
         int ticks;
         DateTime examplesUntil;
+        Dictionary<string, int> heard;   // what each dot stood for the last time
         string foreground = "";
 
         // Other programs' notifications that came while running and have not been dismissed.
@@ -165,8 +187,25 @@ namespace NeatWindows
                     if (ticks % 4 == 1) ReadOthers();
                     AddOthers(dots);
                 }
+                Ring(dots);
             }
             Draw(dots);
+        }
+
+        // A tune for what is new since the last time. What was there at the start is not news.
+        void Ring(List<Dot> dots)
+        {
+            if (heard != null && Options.sound)
+            {
+                int before;
+                var fresh = dots.Where(d => d.Count > (heard.TryGetValue(d.Key, out before) ? before : 0)).Select(d => d.Chime).ToList();
+                if (fresh.Count > 0)
+                {
+                    Chime first = fresh.Min();
+                    Sounds.Ring(first, Options.TuneOf(first), Options.VolumeOf(first), TimeSpan.FromSeconds(Options.soundPause));
+                }
+            }
+            heard = dots.ToDictionary(d => d.Key, d => d.Count);
         }
 
         // ---- Discord
@@ -188,7 +227,7 @@ namespace NeatWindows
             if (calls.Count > 0)
                 dots.Add(new Dot
                 {
-                    Key = "call", Colour = Green, Pulse = true,
+                    Key = "call", Colour = Green, Pulse = true, Chime = Chime.Call,
                     Tip = string.Join(", ", calls.Select(p => p.Name).ToArray()) + " is calling",
                     Click = () => OpenDirect(calls[0])
                 });
@@ -196,7 +235,7 @@ namespace NeatWindows
             if (written.Count > 0)
                 dots.Add(new Dot
                 {
-                    Key = "messages", Colour = Red, Mark = Number(written.Sum(p => p.Unread)),
+                    Key = "messages", Colour = Red, Mark = Number(written.Sum(p => p.Unread)), Chime = Chime.Message, Count = written.Sum(p => p.Unread),
                     Tip = string.Join("\n", written.Select(p => p.Name + ": " + Short(p.Text)).ToArray()),
                     Click = () => OpenDirect(written[0])
                 });
@@ -237,6 +276,7 @@ namespace NeatWindows
                     dots.Add(new Dot
                     {
                         Key = tool + (waiting ? "?" : "!"), Colour = waiting ? Amber : Blue, Pulse = waiting,
+                        Chime = waiting ? Chime.Input : Chime.Done, Count = these.Count,
                         Mark = name.Substring(0, tool == "claude" ? 1 : 2) + (these.Count > 1 ? Number(these.Count) : ""),
                         Tip = name + (waiting ? " needs your answer" : " has finished") + (where.Length > 0 ? " in " + where : ""),
                         Click = () =>
@@ -333,7 +373,7 @@ namespace NeatWindows
                 .Select(n => (n.AppName.Length > 0 ? n.AppName + ": " : "") + Short(n.Title.Length > 0 ? n.Title : n.Text));
             dots.Add(new Dot
             {
-                Key = "others", Colour = Grey, Mark = Number(notes.Count),
+                Key = "others", Colour = Grey, Mark = Number(notes.Count), Chime = Chime.Other, Count = notes.Count,
                 Tip = string.Join("\n", lines.ToArray()),
                 Click = () =>
                 {

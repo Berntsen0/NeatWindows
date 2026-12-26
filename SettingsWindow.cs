@@ -247,7 +247,20 @@ namespace NeatWindows
             StackPanel card = Section(body, "Neat notifications");
             Switch(card, "Neat notifications", "Small dots near the top right corner, over all windows. Click one to open it and take it away.",
                 o.on, on => owner.Config.notifications.on = on);
+            var notice = Faint("Notifications cannot be shown over exclusive fullscreen. Set a game to borderless to see the dots over it.");
+            notice.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
+            notice.TextWrapping = TextWrapping.Wrap;
+            NewRow(card).Children.Add(notice);
             Row(card, "Try it", "Shows one of each dot for eight seconds.", Button("Show examples", "Show examples", () => owner.Notifier.Examples()));
+
+            card = Section(body, "Sounds");
+            Switch(card, "Sounds", "A short tune, different for each kind, when a dot comes or its number grows.",
+                o.sound, on => owner.Config.notifications.sound = on);
+            Row(card, "Pause between sounds", "The same tune is not played again sooner than this.",
+                Slider("Pause between sounds", 3, 60, 1, o.soundPause, v => v.ToString("0") + " s",
+                    v => { owner.Config.notifications.soundPause = (int)Math.Round(v); owner.SaveSoon(); }));
+            string[] kinds = { "Discord call", "Claude or Codex needs you", "Discord message", "Claude or Codex has finished", "Other programs" };
+            for (int i = 0; i < kinds.Length; i++) SoundRow(card, kinds[i], (Chime)i);
 
             card = Section(body, "Screens");
             var screens = System.Windows.Forms.Screen.AllScreens;
@@ -288,6 +301,42 @@ namespace NeatWindows
                 : state == DiscordState.Failed ? "Could not connect: " + Discord.Failure : state == DiscordState.SigningIn ? "Approve the request in Discord."
                 : state == DiscordState.NeedsSignIn ? "Sign in to allow it." : "Connecting.",
                 Button("Sign in", "Sign in", () => Discord.SignIn()));
+        }
+
+        // The tune, from a menu, and the volume of one kind of dot. Choosing a tune plays it.
+        void SoundRow(StackPanel card, string name, Chime kind)
+        {
+            Func<NotificationOptions> o = () => owner.Config.notifications;
+            Action play = () => Sounds.Play(kind, o().TuneOf(kind), o().VolumeOf(kind));
+            Button tune = Button("Sound: " + name, o().TuneOf(kind), null);
+            tune.MinWidth = 110;
+            tune.Click += delegate
+            {
+                var menu = new ContextMenu { PlacementTarget = tune, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+                foreach (string each in Sounds.Names)
+                {
+                    string chosen = each;
+                    var item = new MenuItem { Header = chosen, IsChecked = chosen == o().TuneOf(kind) };
+                    item.Click += delegate
+                    {
+                        o().tunes[kind.ToString()] = chosen;
+                        tune.Content = chosen;
+                        owner.SaveSoon();
+                        play();
+                    };
+                    menu.Items.Add(item);
+                }
+                menu.IsOpen = true;
+            };
+            var all = new StackPanel { Orientation = Orientation.Horizontal };
+            all.Children.Add(tune);
+            FrameworkElement volume = Slider("Volume: " + name, 0, 100, 5, o().VolumeOf(kind), v => v.ToString("0") + " %",
+                v => { o().volumes[kind.ToString()] = (int)Math.Round(v); owner.SaveSoon(); });
+            volume.Margin = new Thickness(12, 0, 12, 0);
+            volume.VerticalAlignment = VerticalAlignment.Center;
+            all.Children.Add(volume);
+            all.Children.Add(Button("Play: " + name, "Play", play));
+            Wide(card, name, "", all);
         }
 
         StackPanel Switch(StackPanel card, string name, string explain, bool value, Action<bool> set)
