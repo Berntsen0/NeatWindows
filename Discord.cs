@@ -1,142 +1,400 @@
-// What Discord has told Windows: its notifications, read with Windows' notification listener. Nothing
-// is asked of Discord itself, so no login or token is used. What Discord does not notify, such as a
-// muted chat, is not seen here.
+// Talks to the Discord app running on this PC, over its local connection (RPC), with an application
+// the user has registered. So messages and calls are seen also when Discord sends no notification,
+// as with Do Not Disturb. Only the chosen direct messages are listened to. No message is saved; the
+// sign-in is, encrypted for this Windows user.
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.IO;
+using System.IO.Pipes;
 using System.Linq;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows;
-using Windows.Foundation;
-using Windows.UI.Notifications;
-using Windows.UI.Notifications.Management;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using Json = System.Collections.Generic.Dictionary<string, object>;
 
 namespace NeatWindows
 {
-    class DiscordNote
-    {
-        public string Title = "", Text = "";
-        public DateTime Time;                    // universal
-    }
+    enum DiscordState { Connecting, NoDiscord, NeedsSignIn, SigningIn, Connected, Failed }
 
-    class DiscordData
-    {
-        public bool Allowed;                     // may notifications be read at all
-        public bool Off;                         // Windows drops Discord's notifications
-        public List<DiscordNote> Notes = new List<DiscordNote>();
-    }
-
-    // What is waiting from one of the chosen people.
+    // One chosen direct message, or group.
     class DiscordPerson
     {
-        public string Name, Text = "", Where = "";
+        public string Channel, Name = "", Text = "", Problem;
         public int Unread;
         public bool Calling;
         public DateTime Last;
     }
 
-    // Get is called, and answered, on the window thread; the work is done away from it.
+    // Everything public is safe to call from the window thread.
     static class Discord
     {
-        static List<Action<DiscordData>> waiting;
-
-        // A call rings for a short while; its notification stays long after.
-        static readonly TimeSpan Ringing = TimeSpan.FromSeconds(45);
-        static readonly Regex Call = new Regex(@"^(incoming call\b.*|.{0,40}\b(is calling|started a call)\b.{0,20})$", RegexOptions.IgnoreCase);
-
-        public static void Get(Action<DiscordData> done)
+        class Talk
         {
-            if (waiting != null)
+            public string Name = "", Text = "", Problem;
+            public int Unread;
+            public DateTime Last;
+            public bool Answered, Listening;
+            public readonly HashSet<string> Voices = new HashSet<string>();   // who is in the call
+        }
+
+        static readonly object gate = new object();
+        static readonly Dictionary<string, Talk> talks = new Dictionary<string, Talk>();
+        static string app = "", self = "", failure = "";
+        static DiscordState state = DiscordState.Connecting;
+        static bool signIn;
+        static Thread thread;
+        static Stream pipe;
+        static Task<int> reading;
+        static readonly byte[] chunk = new byte[65536];
+        static readonly List<byte> received = new List<byte>();
+
+        public static DiscordState State { get { lock (gate) return state; } }
+        public static string Failure { get { lock (gate) return failure; } }
+        public static void SignIn() { lock (gate) signIn = true; }
+
+        // Starts listening, if not already, to these direct messages.
+        public static void Listen(string appId, IEnumerable<string> channels)
+        {
+            lock (gate)
             {
-                waiting.Add(done);
-                return;
+                app = appId;
+                foreach (string c in channels)
+                    if (!talks.ContainsKey(c)) talks[c] = new Talk();
+                if (thread != null) return;
+                thread = new Thread(Run) { IsBackground = true, Name = "Discord" };
+                thread.Start();
             }
-            var list = waiting = new List<Action<DiscordData>> { done };
-            var ui = Application.Current.Dispatcher;
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                DiscordData data = null;         // stays null if reading failed just now
-                try { data = Read(); }
-                catch (Exception) { }
-                ui.BeginInvoke(new Action(() =>
-                {
-                    waiting = null;
-                    foreach (Action<DiscordData> a in list) a(data);
-                }));
-            });
         }
 
-        static T Wait<T>(IAsyncOperation<T> call)
+        // "Alex = link to the DM, Sam = 1234..." to channel and name; the name may be left out.
+        public static List<KeyValuePair<string, string>> Chosen(string list)
         {
-            for (int i = 0; call.Status == AsyncStatus.Started; i++)
+            var chosen = new List<KeyValuePair<string, string>>();
+            foreach (string item in (list ?? "").Split(',', ';', '\n'))
             {
-                if (i == 500) { call.Cancel(); throw new TimeoutException(); }
-                Thread.Sleep(10);
+                int eq = item.IndexOf('=');
+                string name = eq < 0 ? "" : item.Substring(0, eq).Trim();
+                Match m = Regex.Match(item.Substring(eq + 1).Trim(), @"^(?:\S*/channels/@me/)?(\d{15,22})(?:/\d+)?/?$");
+                if (m.Success && chosen.All(c => c.Key != m.Groups[1].Value))
+                    chosen.Add(new KeyValuePair<string, string>(m.Groups[1].Value, name));
             }
-            return call.GetResults();
+            return chosen;
         }
 
-        static DiscordData Read()
-        {
-            var data = new DiscordData();
-            var listener = UserNotificationListener.Current;
-            var status = listener.GetAccessStatus();
-            if (status == UserNotificationListenerAccessStatus.Unspecified) status = Wait(listener.RequestAccessAsync());
-            data.Allowed = status == UserNotificationListenerAccessStatus.Allowed;
-            if (!data.Allowed) return data;
-            try { data.Off = ToastNotificationManager.CreateToastNotifier("com.squirrel.Discord.Discord").Setting != NotificationSetting.Enabled; }
-            catch (Exception) { }   // Discord is not installed that way: not known
-            foreach (UserNotification n in Wait(listener.GetNotificationsAsync(NotificationKinds.Toast)))
-                try
-                {
-                    // Discord, DiscordPTB and DiscordCanary.
-                    if (n.AppInfo.AppUserModelId.IndexOf("discord", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    var binding = n.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric);
-                    if (binding == null) continue;
-                    var texts = binding.GetTextElements().Select(t => t.Text ?? "").ToList();
-                    if (texts.Count == 0) continue;
-                    data.Notes.Add(new DiscordNote { Title = texts[0], Text = string.Join(" ", texts.Skip(1).ToArray()), Time = n.CreationTime.UtcDateTime });
-                }
-                catch (Exception) { }   // one that cannot be read does not hide the others
-            return data;
-        }
-
-        public static string[] Names(string list)
-        {
-            return (list ?? "").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        }
-
-        // Only the named people, callers first and then the newest. A title is the name alone, or the
-        // name and where it was written in brackets. read gives the time up to which one was seen.
-        public static List<DiscordPerson> Sort(IEnumerable<DiscordNote> notes, string[] names, Func<string, DateTime> read, DateTime now)
+        // What is waiting from the chosen ones: callers first, then the newest.
+        public static List<DiscordPerson> Waiting(List<KeyValuePair<string, string>> chosen)
         {
             var people = new List<DiscordPerson>();
-            foreach (string name in names)
-            {
-                var person = new DiscordPerson { Name = name };
-                DateTime seen = read(name);
-                foreach (DiscordNote n in notes.OrderBy(n => n.Time))
+            lock (gate)
+                foreach (var c in chosen)
                 {
-                    string title = n.Title.Trim();
-                    bool direct = title.Equals(name, StringComparison.OrdinalIgnoreCase);
-                    if (!direct && !title.StartsWith(name + " (", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (n.Time <= seen) continue;
-                    if (Call.IsMatch(n.Text.Trim()))
+                    Talk t;
+                    if (!talks.TryGetValue(c.Key, out t)) continue;
+                    var p = new DiscordPerson
                     {
-                        if (now - n.Time > Ringing) continue;
-                        person.Calling = true;
-                    }
-                    else
-                    {
-                        person.Unread++;
-                        person.Text = n.Text;
-                        person.Where = direct ? "" : title.Substring(name.Length).Trim(' ', '(', ')');
-                    }
-                    person.Last = n.Time;
+                        Channel = c.Key, Name = c.Value.Length > 0 ? c.Value : t.Name.Length > 0 ? t.Name : "Direct message",
+                        Text = t.Text, Unread = t.Unread, Last = t.Last, Problem = t.Problem,
+                        Calling = !t.Answered && t.Voices.Any(v => v != self)
+                    };
+                    if (p.Unread > 0 || p.Calling || p.Problem != null) people.Add(p);
                 }
-                if (person.Unread > 0 || person.Calling) people.Add(person);
-            }
             return people.OrderByDescending(p => p.Calling).ThenByDescending(p => p.Last).ToList();
+        }
+
+        public static void Seen(string channel)
+        {
+            lock (gate)
+            {
+                Talk t;
+                if (!talks.TryGetValue(channel, out t)) return;
+                t.Unread = 0;
+                if (t.Voices.Count > 0) t.Answered = true;   // the call has been noticed
+            }
+        }
+
+        // ---- The connection, all on its own thread -----------------------------------------
+
+        static void Run()
+        {
+            while (true)
+            {
+                try { Session(); }
+                catch (Exception ex) { lock (gate) { if (state != DiscordState.NoDiscord) { state = DiscordState.Failed; failure = ex.Message; } } }
+                if (pipe != null) pipe.Dispose();
+                pipe = null;
+                Thread.Sleep(10000);
+            }
+        }
+
+        static void Set(DiscordState to) { lock (gate) state = to; }
+
+        static void Session()
+        {
+            string id;
+            lock (gate)
+            {
+                id = app;
+                foreach (Talk t in talks.Values) { t.Listening = false; t.Voices.Clear(); }
+            }
+            Connect();
+            reading = null;
+            received.Clear();
+            Send(0, new Json { { "v", 1 }, { "client_id", id } });
+            Next(10000, true);
+            SignInTo(id);
+            Set(DiscordState.Connected);
+            while (true)
+            {
+                List<string> added;
+                lock (gate)
+                {
+                    if (app != id) return;
+                    added = talks.Where(t => !t.Value.Listening).Select(t => t.Key).ToList();
+                    foreach (string c in added) talks[c].Listening = true;
+                }
+                foreach (string c in added) Subscribe(c);
+                Json m = Next(500, false);
+                if (m != null) Handle(m);
+                if (voicesStale) { voicesStale = false; Voices(); }
+            }
+        }
+
+        static void Connect()
+        {
+            for (int i = 0; i < 10; i++)
+            {
+                var p = new NamedPipeClientStream(".", "discord-ipc-" + i, PipeDirection.InOut, PipeOptions.Asynchronous);
+                try { p.Connect(100); pipe = p; return; }
+                catch (Exception) { p.Dispose(); }
+            }
+            Set(DiscordState.NoDiscord);
+            throw new IOException("Discord is not running.");
+        }
+
+        static void Send(int op, object body)
+        {
+            byte[] text = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(body));
+            byte[] all = BitConverter.GetBytes(op).Concat(BitConverter.GetBytes(text.Length)).Concat(text).ToArray();
+            pipe.Write(all, 0, all.Length);
+            pipe.Flush();
+        }
+
+        // The next message, or null if none came in time.
+        static Json Next(int ms, bool must)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                if (received.Count >= 8)
+                {
+                    byte[] head = received.GetRange(0, 8).ToArray();
+                    int op = BitConverter.ToInt32(head, 0), length = BitConverter.ToInt32(head, 4);
+                    if (length < 0 || length > 16000000) throw new IOException("Discord sent something unreadable.");
+                    if (received.Count >= 8 + length)
+                    {
+                        string text = Encoding.UTF8.GetString(received.GetRange(8, length).ToArray());
+                        received.RemoveRange(0, 8 + length);
+                        var m = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Json>(text);
+                        if (op == 2) throw new IOException("Discord refused: " + Str(m, "message"));
+                        if (op == 3) { Send(4, m); continue; }
+                        return m;
+                    }
+                }
+                if (reading == null) reading = pipe.ReadAsync(chunk, 0, chunk.Length);
+                if (!reading.Wait(Math.Max(1, ms - (int)clock.ElapsedMilliseconds)))
+                {
+                    if (must) throw new TimeoutException("Discord did not answer.");
+                    return null;
+                }
+                int got = reading.Result;
+                reading = null;
+                if (got == 0) throw new IOException("Discord closed the connection.");
+                received.AddRange(chunk.Take(got));
+            }
+        }
+
+        static Json Ask(string command, object args, string evt = null, int ms = 10000)
+        {
+            string nonce = Guid.NewGuid().ToString();
+            var body = new Json { { "cmd", command }, { "args", args }, { "nonce", nonce } };
+            if (evt != null) body["evt"] = evt;
+            Send(1, body);
+            while (true)
+            {
+                Json m = Next(ms, true);
+                if (Str(m, "nonce") == nonce) return m;
+                Handle(m);
+            }
+        }
+
+        static Json Under(Json m, string key)
+        {
+            object o;
+            return m != null && m.TryGetValue(key, out o) ? o as Json : null;
+        }
+
+        static string Str(Json m, string key)
+        {
+            object o;
+            return m != null && m.TryGetValue(key, out o) && o != null ? o.ToString() : "";
+        }
+
+        static void Subscribe(string channel)
+        {
+            var args = new Json { { "channel_id", channel } };
+            foreach (string evt in new[] { "MESSAGE_CREATE", "VOICE_STATE_CREATE", "VOICE_STATE_DELETE" })
+            {
+                Json r = Ask("SUBSCRIBE", args, evt);
+                if (Str(r, "evt") != "ERROR") continue;
+                lock (gate) talks[channel].Problem = "Discord does not know the direct message " + channel;
+                return;
+            }
+            // Who is calling already, and the name if only a link was given.
+            Json data = Under(Ask("GET_CHANNEL", args), "data");
+            object list;
+            lock (gate)
+            {
+                Talk t = talks[channel];
+                t.Problem = null;
+                if (data != null && data.TryGetValue("voice_states", out list) && list is IEnumerable)
+                    foreach (Json v in ((IEnumerable)list).OfType<Json>()) Voice(t, Under(v, "user"), true);
+            }
+        }
+
+        static void Handle(Json m)
+        {
+            string evt = Str(m, "evt");
+            Json data = Under(m, "data");
+            if (data == null) return;
+            if (evt == "MESSAGE_CREATE") Message(Str(data, "channel_id"), Under(data, "message"));
+            else if (evt == "VOICE_STATE_CREATE" || evt == "VOICE_STATE_DELETE") VoiceChanged();
+        }
+
+        static void Message(string channel, Json message)
+        {
+            Json author = Under(message, "author");
+            lock (gate)
+            {
+                Talk t;
+                if (author == null || !talks.TryGetValue(channel, out t)) return;
+                if (Str(author, "id") == self) { t.Unread = 0; return; }   // answered
+                string nick = Str(message, "nick"), global = Str(author, "global_name");
+                t.Name = nick.Length > 0 ? nick : global.Length > 0 ? global : Str(author, "username");
+                bool call = Str(message, "type") == "3";
+                t.Text = call ? "Call" : Str(message, "content").Length > 0 ? Str(message, "content") : "Sent a file or a picture";
+                t.Unread++;
+                t.Last = DateTime.UtcNow;
+            }
+        }
+
+        // A voice event does not say which channel it was in, so each is asked who is in its call.
+        static bool voicesStale;
+        static void VoiceChanged() { voicesStale = true; }
+
+        static void Voices()
+        {
+            List<string> channels;
+            lock (gate) channels = talks.Where(t => t.Value.Listening && t.Value.Problem == null).Select(t => t.Key).ToList();
+            foreach (string channel in channels)
+            {
+                Json data = Under(Ask("GET_CHANNEL", new Json { { "channel_id", channel } }), "data");
+                object list;
+                if (data == null || !data.TryGetValue("voice_states", out list) || !(list is IEnumerable)) list = new object[0];
+                lock (gate)
+                {
+                    Talk t = talks[channel];
+                    var now = ((IEnumerable)list).OfType<Json>().Select(v => Str(Under(v, "user"), "id")).ToList();
+                    t.Voices.Clear();
+                    foreach (string who in now) t.Voices.Add(who);
+                    if (now.Count == 0) t.Answered = false;
+                    else if (now.Contains(self)) { t.Answered = true; t.Unread = 0; }
+                    if (now.Any(who => who != self)) t.Last = DateTime.UtcNow;
+                }
+            }
+        }
+
+        static void Voice(Talk t, Json user, bool there)
+        {
+            string id = Str(user, "id");
+            if (id.Length == 0) return;
+            if (there) t.Voices.Add(id); else t.Voices.Remove(id);
+            if (id == self && there) { t.Answered = true; t.Unread = 0; }
+            if (id != self && there) t.Last = DateTime.UtcNow;
+        }
+
+        // ---- Signing in ---------------------------------------------------------------------
+
+        static string TokenFile
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NeatWindows", "discord.token"); }
+        }
+
+        static void SignInTo(string id)
+        {
+            string refresh = null;
+            try
+            {
+                string[] saved = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(TokenFile), null, DataProtectionScope.CurrentUser)).Split('\n');
+                if (saved.Length == 2 && saved[0] == id) refresh = saved[1];
+            }
+            catch (IOException) { }
+            catch (CryptographicException) { }
+
+            Json token = null;
+            if (refresh != null)
+                try { token = Token(new NameValueCollection { { "client_id", id }, { "grant_type", "refresh_token" }, { "refresh_token", refresh } }); }
+                catch (WebException ex)
+                {
+                    var answer = ex.Response as HttpWebResponse;
+                    if (answer == null || answer.StatusCode != HttpStatusCode.BadRequest) throw;   // offline: try later
+                    File.Delete(TokenFile);                                                        // no longer good
+                }
+            if (token == null) token = Authorize(id);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(TokenFile));
+            File.WriteAllBytes(TokenFile, ProtectedData.Protect(Encoding.UTF8.GetBytes(id + "\n" + Str(token, "refresh_token")), null, DataProtectionScope.CurrentUser));
+
+            Json r = Ask("AUTHENTICATE", new Json { { "access_token", Str(token, "access_token") } });
+            if (Str(r, "evt") == "ERROR") throw new IOException(Str(Under(r, "data"), "message"));
+            lock (gate) self = Str(Under(Under(r, "data"), "user"), "id");
+        }
+
+        // Asks the user in Discord, but only after a click, so a refusal is not asked again and again.
+        static Json Authorize(string id)
+        {
+            Set(DiscordState.NeedsSignIn);
+            while (true)
+            {
+                lock (gate)
+                    if (signIn) { signIn = false; break; }
+                    else if (app != id) throw new IOException("The application ID was changed.");
+                if (Next(500, false) == null) continue;
+            }
+            Set(DiscordState.SigningIn);
+            var random = new byte[32];
+            using (var r = RandomNumberGenerator.Create()) r.GetBytes(random);
+            string verifier = Base64(random), challenge;
+            using (var sha = SHA256.Create()) challenge = Base64(sha.ComputeHash(Encoding.ASCII.GetBytes(verifier)));
+            Json a = Ask("AUTHORIZE", new Json { { "client_id", id }, { "scopes", new[] { "rpc", "messages.read", "rpc.voice.read" } },
+                { "code_challenge", challenge }, { "code_challenge_method", "S256" } }, null, 120000);
+            if (Str(a, "evt") == "ERROR") throw new IOException(Str(Under(a, "data"), "message"));
+            return Token(new NameValueCollection { { "client_id", id }, { "grant_type", "authorization_code" },
+                { "code", Str(Under(a, "data"), "code") }, { "code_verifier", verifier }, { "redirect_uri", "http://localhost" } });
+        }
+
+        static string Base64(byte[] bytes) { return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
+
+        static Json Token(NameValueCollection form)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            using (var web = new WebClient())
+                return new JavaScriptSerializer().Deserialize<Json>(Encoding.UTF8.GetString(web.UploadValues("https://discord.com/api/oauth2/token", form)));
         }
     }
 }

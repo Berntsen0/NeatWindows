@@ -1,0 +1,516 @@
+// Neat notifications: small dots near the top right corner, over all windows, in place of banners.
+// Green pulses for a Discord call, red counts Discord messages, blue and amber are Claude and Codex
+// (finished, and waiting for an answer), and grey counts other programs' notifications. A click opens
+// what the dot is about and takes it away.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+
+namespace NeatWindows
+{
+    public class NotificationOptions
+    {
+        public bool on { get; set; }
+        public bool claude { get; set; }
+        public bool codex { get; set; }
+        public bool others { get; set; }        // other programs' notifications
+        public bool hideBanners { get; set; }   // Windows' own banners, while NeatWindows runs
+        public string app { get; set; }         // Discord application ID; empty takes the Discord widget's
+        public string people { get; set; }      // whose direct messages; empty takes the Discord widget's
+        public List<string> screensOff { get; set; }   // device names of the screens without dots
+        public Dictionary<string, int> bannersBefore { get; set; }   // what Windows had, to put back
+
+        public NotificationOptions() { on = claude = codex = others = hideBanners = true; }
+
+        public NotificationOptions Check()
+        {
+            app = (app ?? "").Trim();
+            people = (people ?? "").Trim();
+            screensOff = screensOff ?? new List<string>();
+            bannersBefore = new Dictionary<string, int>(bannersBefore ?? new Dictionary<string, int>(), StringComparer.OrdinalIgnoreCase);
+            return this;
+        }
+    }
+
+    class Notifier : IDisposable
+    {
+        class Dot
+        {
+            public string Key, Tip, Mark = "";
+            public Color Colour;
+            public bool Pulse;
+            public Action Click;
+        }
+
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int size);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        delegate bool EnumProc(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+
+        static readonly Color Green = Color.FromRgb(46, 204, 96), Red = Color.FromRgb(232, 60, 60),
+            Blue = Color.FromRgb(62, 140, 250), Amber = Color.FromRgb(245, 166, 35), Grey = Color.FromRgb(120, 126, 138);
+
+        // Programs in which Claude Code and Codex are used.
+        static readonly string[] Editors = { "Antigravity IDE", "Antigravity", "Code", "Cursor", "claude", "Codex", "WindowsTerminal" };
+
+        readonly Controller owner;
+        readonly bool real;       // false for a test copy: it leaves Windows' settings alone
+        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        readonly Dictionary<string, Window> windows = new Dictionary<string, Window>();   // one for each screen, by its name
+        string drawn = "";
+        int ticks;
+        DateTime examplesUntil;
+        string foreground = "";
+
+        // Other programs' notifications that came while running and have not been dismissed.
+        List<WindowsNote> notes = new List<WindowsNote>();
+        HashSet<uint> seen;
+        bool reading;
+
+        public string Problem { get; private set; }
+
+        public Notifier(Controller owner, bool real)
+        {
+            this.owner = owner;
+            this.real = real;
+            timer.Tick += delegate { Tick(); };
+        }
+
+        NotificationOptions Options { get { return owner.Config.notifications; } }
+
+        // Call after changing Config.notifications, and after a config was loaded.
+        public void Apply()
+        {
+            NotificationOptions o = Options;
+            if (o.on) timer.Start();
+            else
+            {
+                timer.Stop();
+                Hide();
+            }
+            if (!o.on || !o.others) { seen = null; notes.Clear(); }
+            Banners(o.on && o.others && o.hideBanners);
+        }
+
+        void Banners(bool hide)
+        {
+            if (!real) return;
+            NotificationOptions o = Options;
+            try
+            {
+                if (hide) WindowsNotes.Hide(o.bannersBefore, notes.Select(n => n.App), owner.Save);
+                else if (o.bannersBefore.Count > 0)
+                {
+                    WindowsNotes.Restore(o.bannersBefore);
+                    o.bannersBefore.Clear();
+                    owner.Save();
+                }
+            }
+            catch (Exception ex) { owner.Log("Windows' banners: " + ex.Message); }
+        }
+
+        // The Discord application and people: our own settings, or else the Discord widget's.
+        public string DiscordApp { get { return Options.app.Length > 0 ? Options.app : FromWidget("app"); } }
+        public string DiscordPeople { get { return Options.people.Length > 0 ? Options.people : FromWidget("people"); } }
+
+        string FromWidget(string key)
+        {
+            return owner.Config.widgets.Where(w => w.kind == "discord").Select(w => (w.Get(key) ?? "").Trim()).FirstOrDefault(v => v.Length > 0) ?? "";
+        }
+
+        // Shows one of every dot for a while.
+        public void Examples()
+        {
+            examplesUntil = DateTime.UtcNow.AddSeconds(8);
+            timer.Start();
+            Tick();
+        }
+
+        void Tick()
+        {
+            ticks++;
+            string front = ForegroundName();
+            bool arrived = front != foreground;   // the user just switched to another program
+            foreground = front;
+            var dots = new List<Dot>();
+            if (DateTime.UtcNow < examplesUntil) AddExamples(dots);
+            else if (!Options.on) { timer.Stop(); }
+            else
+            {
+                AddDiscord(dots, front.StartsWith("Discord", StringComparison.OrdinalIgnoreCase));
+                if (ticks % 2 == 0 || agents == null) ReadAgents();
+                AddAgents(dots, arrived && Editors.Contains(front, StringComparer.OrdinalIgnoreCase));
+                if (Options.others)
+                {
+                    if (ticks % 4 == 1) ReadOthers();
+                    AddOthers(dots);
+                }
+            }
+            Draw(dots);
+        }
+
+        // ---- Discord
+
+        void AddDiscord(List<Dot> dots, bool opened)
+        {
+            string app = DiscordApp;
+            var chosen = Discord.Chosen(DiscordPeople);
+            if (app.Length == 0 || !app.All(char.IsDigit) || chosen.Count == 0) return;
+            Discord.Listen(app, chosen.Select(c => c.Key));
+            var waiting = Discord.Waiting(chosen);
+            // Discord does not say what was read in it, so being in it counts as having seen.
+            if (opened)
+            {
+                foreach (DiscordPerson p in waiting) Discord.Seen(p.Channel);
+                return;
+            }
+            var calls = waiting.Where(p => p.Calling).ToList();
+            if (calls.Count > 0)
+                dots.Add(new Dot
+                {
+                    Key = "call", Colour = Green, Pulse = true,
+                    Tip = string.Join(", ", calls.Select(p => p.Name).ToArray()) + " is calling",
+                    Click = () => OpenDirect(calls[0])
+                });
+            var written = waiting.Where(p => p.Unread > 0).ToList();
+            if (written.Count > 0)
+                dots.Add(new Dot
+                {
+                    Key = "messages", Colour = Red, Mark = Number(written.Sum(p => p.Unread)),
+                    Tip = string.Join("\n", written.Select(p => p.Name + ": " + Short(p.Text)).ToArray()),
+                    Click = () => OpenDirect(written[0])
+                });
+        }
+
+        void OpenDirect(DiscordPerson p)
+        {
+            Discord.Seen(p.Channel);
+            Open("discord://-/channels/@me/" + p.Channel);
+        }
+
+        // ---- Claude and Codex
+
+        List<AgentNote> agents;
+
+        void ReadAgents()
+        {
+            agents = new List<AgentNote>();
+            if (Options.claude) agents.AddRange(AgentSignals.Read());
+            if (Options.codex) agents.AddRange(AgentSignals.ReadCodex());
+        }
+
+        void AddAgents(List<Dot> dots, bool opened)
+        {
+            foreach (string tool in new[] { "claude", "codex" })
+                foreach (bool waiting in new[] { true, false })
+                {
+                    var these = agents.Where(a => a.Tool == tool && a.Waiting == waiting).OrderByDescending(a => a.Time).ToList();
+                    if (these.Count == 0) continue;
+                    // Going to the editor is enough to have seen that one finished, but not to have answered.
+                    if (opened && !waiting)
+                    {
+                        foreach (AgentNote a in these) Forget(a);
+                        continue;
+                    }
+                    string name = tool == "claude" ? "Claude" : "Codex";
+                    string where = string.Join(", ", these.Select(a => a.Where).Where(w => w.Length > 0).Distinct().ToArray());
+                    dots.Add(new Dot
+                    {
+                        Key = tool + (waiting ? "?" : "!"), Colour = waiting ? Amber : Blue, Pulse = waiting,
+                        Mark = name.Substring(0, tool == "claude" ? 1 : 2) + (these.Count > 1 ? Number(these.Count) : ""),
+                        Tip = name + (waiting ? " needs your answer" : " has finished") + (where.Length > 0 ? " in " + where : ""),
+                        Click = () =>
+                        {
+                            foreach (AgentNote a in these) Forget(a);
+                            Focus(these[0].Where);
+                        }
+                    });
+                }
+        }
+
+        void Forget(AgentNote a)
+        {
+            AgentSignals.Forget(a);
+            agents.Remove(a);
+        }
+
+        // Brings the editor to the front, the window of that folder if there is one.
+        void Focus(string folder)
+        {
+            IntPtr best = IntPtr.Zero;
+            int score = 0;
+            var names = new Dictionary<uint, string>();
+            EnumWindows((h, l) =>
+            {
+                if (!IsWindowVisible(h)) return true;
+                var title = new StringBuilder(300);
+                if (GetWindowText(h, title, title.Capacity) == 0) return true;
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                string name;
+                if (!names.TryGetValue(pid, out name)) names[pid] = name = Name(pid);
+                int rank = Array.FindIndex(Editors, e => e.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (rank < 0) return true;
+                int found = 100 - rank + (folder.Length > 0 && title.ToString().IndexOf(folder, StringComparison.OrdinalIgnoreCase) >= 0 ? 1000 : 0);
+                if (found > score) { score = found; best = h; }
+                return true;
+            }, IntPtr.Zero);
+            if (best == IntPtr.Zero) return;
+            if (IsIconic(best)) ShowWindow(best, 9);
+            SetForegroundWindow(best);
+        }
+
+        // ---- Other programs
+
+        void ReadOthers()
+        {
+            if (reading) return;
+            reading = true;
+            var ui = Application.Current.Dispatcher;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                List<WindowsNote> now = null;
+                string problem = null;
+                try
+                {
+                    now = WindowsNotes.Read();
+                    if (now == null) problem = "Allow apps to read notifications in Windows Settings, under Privacy, Notifications.";
+                }
+                catch (Exception ex) { problem = "Notifications cannot be read: " + ex.Message; }
+                ui.BeginInvoke(new Action(() =>
+                {
+                    reading = false;
+                    Problem = problem;
+                    if (now != null) Take(now);
+                }));
+            });
+        }
+
+        void Take(List<WindowsNote> now)
+        {
+            if (!Options.on || !Options.others) return;
+            var ids = new HashSet<uint>(now.Select(n => n.Id));
+            notes.RemoveAll(n => !ids.Contains(n.Id));                  // cleared in Windows
+            var fresh = seen == null ? new List<WindowsNote>() : now.Where(n => !seen.Contains(n.Id)).ToList();
+            var all = seen == null ? now : fresh;                       // at first, only to learn who sends
+            seen = ids;
+            // A program's first notification is what makes Windows list it, so look each time there are new ones.
+            if (all.Count > 0 && real && Options.hideBanners)
+                try { WindowsNotes.Hide(Options.bannersBefore, all.Select(n => n.App), owner.Save); }
+                catch (Exception ex) { owner.Log("Windows' banners: " + ex.Message); }
+            // Discord's own notification about someone who already has a red dot would count twice.
+            var listened = new List<string>();
+            if (Discord.State == DiscordState.Connected)
+                listened = Discord.Chosen(DiscordPeople).Select(c => c.Value).Where(v => v.Length > 0).ToList();
+            notes.AddRange(fresh.Where(n => !(n.App.IndexOf("discord", StringComparison.OrdinalIgnoreCase) >= 0
+                && listened.Contains(n.Title.Trim(), StringComparer.OrdinalIgnoreCase))));
+        }
+
+        void AddOthers(List<Dot> dots)
+        {
+            if (notes.Count == 0) return;
+            var lines = notes.AsEnumerable().Reverse().Take(6)
+                .Select(n => (n.AppName.Length > 0 ? n.AppName + ": " : "") + Short(n.Title.Length > 0 ? n.Title : n.Text));
+            dots.Add(new Dot
+            {
+                Key = "others", Colour = Grey, Mark = Number(notes.Count),
+                Tip = string.Join("\n", lines.ToArray()),
+                Click = () =>
+                {
+                    notes.Clear();
+                    Open("ms-actioncenter:");
+                }
+            });
+        }
+
+        void AddExamples(List<Dot> dots)
+        {
+            Action gone = () => { examplesUntil = DateTime.MinValue; Tick(); };
+            dots.Add(new Dot { Key = "e1", Colour = Green, Pulse = true, Tip = "Someone is calling", Click = gone });
+            dots.Add(new Dot { Key = "e2", Colour = Red, Mark = "3", Tip = "Discord messages", Click = gone });
+            dots.Add(new Dot { Key = "e3", Colour = Amber, Pulse = true, Mark = "C", Tip = "Claude needs your answer", Click = gone });
+            dots.Add(new Dot { Key = "e4", Colour = Blue, Mark = "Co", Tip = "Codex has finished", Click = gone });
+            dots.Add(new Dot { Key = "e5", Colour = Grey, Mark = "2", Tip = "Other notifications", Click = gone });
+        }
+
+        // ---- The dots themselves
+
+        void Draw(List<Dot> dots)
+        {
+            if (dots.Count == 0) { Hide(); return; }
+            var screens = Forms.Screen.AllScreens.Where(s => !Options.screensOff.Contains(s.DeviceName)).ToList();
+            foreach (string gone in windows.Keys.Where(k => screens.All(s => s.DeviceName != k)).ToList())
+            {
+                windows[gone].Close();
+                windows.Remove(gone);
+            }
+            string now = string.Join("\n", dots.Select(d => d.Key + "|" + d.Mark + "|" + d.Tip).ToArray());
+            bool changed = now != drawn;
+            drawn = now;
+            foreach (Forms.Screen screen in screens)
+            {
+                Window window;
+                bool added = !windows.TryGetValue(screen.DeviceName, out window);
+                if (added) windows[screen.DeviceName] = window = Make(screen.DeviceName);
+                if (changed || added)
+                {
+                    var row = (StackPanel)window.Content;
+                    row.Children.Clear();
+                    foreach (Dot d in dots) row.Children.Add(Make(d));
+                }
+                if (!window.IsVisible) window.Show();
+                Place(window, screen);
+            }
+        }
+
+        Window Make(string screen)
+        {
+            var window = new Window
+            {
+                Title = "NeatWindows notifications", WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+                ShowInTaskbar = false, ShowActivated = false, Topmost = true, ResizeMode = ResizeMode.NoResize,
+                SizeToContent = SizeToContent.WidthAndHeight, Content = new StackPanel { Orientation = Orientation.Horizontal },
+                Left = -10000, Top = 0
+            };
+            Native.HideFromAltTab(window);
+            // Clicking a dot must not take the keyboard from what the user is doing.
+            window.SourceInitialized += delegate
+            {
+                IntPtr h = new WindowInteropHelper(window).Handle;
+                Native.SetWindowLong(h, -20, Native.GetWindowLong(h, -20) | 0x08000000 /* WS_EX_NOACTIVATE */);
+            };
+            window.SizeChanged += delegate
+            {
+                Forms.Screen now = Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == screen);
+                if (now != null) Place(window, now);
+            };
+            return window;
+        }
+
+        // Below the close button of a maximized window, so that it stays free to click. In the screen's
+        // own pixels, which also works for a screen left of or above the main one.
+        static void Place(Window window, Forms.Screen screen)
+        {
+            var source = PresentationSource.FromVisual(window);
+            if (source == null) return;
+            double scale = source.CompositionTarget.TransformToDevice.M11;
+            var area = screen.WorkingArea;
+            // Also lifts it above other windows that stay on top: no size change, no focus.
+            SetWindowPos(new WindowInteropHelper(window).Handle, new IntPtr(-1),
+                area.Right - (int)Math.Ceiling((window.ActualWidth + 4) * scale), area.Top + (int)(34 * scale), 0, 0, 0x11);
+        }
+
+        void Hide()
+        {
+            drawn = "";
+            foreach (Window window in windows.Values)
+            {
+                ((StackPanel)window.Content).Children.Clear();   // ends the pulsing
+                window.Hide();
+            }
+        }
+
+        FrameworkElement Make(Dot d)
+        {
+            double size = d.Mark.Length == 0 ? 14 : 18;
+            var colour = new SolidColorBrush(d.Colour);
+            var dot = new Grid
+            {
+                Width = 24, Height = 24, Cursor = Cursors.Hand, ToolTip = d.Tip,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            ToolTipService.SetShowDuration(dot, 30000);
+            if (d.Pulse)
+            {
+                // A ring that grows out of the dot and fades.
+                var ring = new Ellipse { Width = size, Height = size, Fill = colour, RenderTransformOrigin = new Point(0.5, 0.5), IsHitTestVisible = false };
+                var grow = new ScaleTransform(1, 1);
+                ring.RenderTransform = grow;
+                var time = new Duration(TimeSpan.FromSeconds(1.2));
+                var wider = new DoubleAnimation(1, 24 / size, time) { RepeatBehavior = RepeatBehavior.Forever };
+                grow.BeginAnimation(ScaleTransform.ScaleXProperty, wider);
+                grow.BeginAnimation(ScaleTransform.ScaleYProperty, wider);
+                ring.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.7, 0, time) { RepeatBehavior = RepeatBehavior.Forever });
+                dot.Children.Add(ring);
+            }
+            dot.Children.Add(new Ellipse
+            {
+                Width = size, Height = size, Fill = colour, Stroke = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)), StrokeThickness = 1,
+                Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = 0.6 }
+            });
+            if (d.Mark.Length > 0)
+                dot.Children.Add(new TextBlock
+                {
+                    Text = d.Mark, Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI"), FontWeight = FontWeights.Bold,
+                    FontSize = d.Mark.Length > 2 ? 8 : 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
+                });
+            Action click = d.Click;
+            dot.MouseLeftButtonUp += delegate
+            {
+                click();
+                drawn = "";
+                Tick();
+            };
+            return dot;
+        }
+
+        // ----
+
+        static string Number(int n) { return n > 99 ? "99+" : n.ToString(); }
+
+        static string Short(string text)
+        {
+            text = text.Replace('\r', ' ').Replace('\n', ' ');
+            return text.Length > 60 ? text.Substring(0, 60) + "..." : text;
+        }
+
+        void Open(string what)
+        {
+            try { Process.Start(new ProcessStartInfo(what) { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception ex) { owner.Tell("Could not open " + what + ": " + ex.Message); }
+        }
+
+        static string Name(uint pid)
+        {
+            try { using (Process p = Process.GetProcessById((int)pid)) return p.ProcessName; }
+            catch (ArgumentException) { return ""; }
+            catch (InvalidOperationException) { return ""; }
+        }
+
+        static string ForegroundName()
+        {
+            uint pid;
+            GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+            return Name(pid);
+        }
+
+        public void Dispose()
+        {
+            timer.Stop();
+            foreach (Window window in windows.Values) window.Close();
+            windows.Clear();
+            Banners(false);
+        }
+    }
+}
