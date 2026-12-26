@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Markup;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 
@@ -18,6 +19,8 @@ namespace NeatWindows
         string addedNote;                // said after adding from a preset
         string addedName;                // the preset just added, to say so on its card
         ListBox widgetList;
+        string search = "";              // in Add widgets
+        readonly HashSet<string> openGroups = new HashSet<string>();   // the categories dropped down
         readonly List<Action> commits = new List<Action>();   // text fields that save when left
 
         // Shows the widgets page, at one widget unless it is null.
@@ -122,13 +125,155 @@ namespace NeatWindows
             note.Margin = new Thickness(0, 10, 0, 0);
             body.Children.Add(note);
 
-            if (owner.Config.presets.Count > 0) OwnPresets(body);
-            StackPanel card = Section(body, "Presets");
-            var grid = new WrapPanel { Margin = new Thickness(-4, 10, -4, 6) };
-            foreach (Preset preset in WidgetCatalog.Presets) grid.Children.Add(PresetCard(preset));
-            card.Children.Add(grid);
+            // The search shows and hides what is already there, so the box keeps the cursor.
+            TextBox box = Field("Search widgets", search, double.NaN);
+            var prompt = Faint("Search widgets, such as clock, note or music");
+            prompt.IsHitTestVisible = false;
+            prompt.Margin = new Thickness(10, 0, 10, 0);
+            prompt.VerticalAlignment = VerticalAlignment.Center;
+            var find = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            find.Children.Add(box);
+            find.Children.Add(prompt);
+            body.Children.Add(find);
+            TextBlock nothing = Faint("No widgets match. Try another word.");
+            nothing.Margin = new Thickness(0, 14, 0, 0);
+            body.Children.Add(nothing);
 
-            card = Section(body, "Sets");
+            var filters = new List<Func<string[], int>>();   // each returns how many it shows
+            if (owner.Config.presets.Count > 0) filters.Add(OwnPresets(body));
+            filters.Add(PresetGroups(body));
+            filters.Add(PresetSets(body));
+
+            Action apply = () =>
+            {
+                string[] words = search.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                int found = 0;
+                foreach (var filter in filters) found += filter(words);
+                prompt.Visibility = search.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                nothing.Visibility = found == 0 ? Visibility.Visible : Visibility.Collapsed;
+            };
+            box.TextChanged += delegate { search = box.Text; apply(); };
+            box.KeyDown += (o, e) => { if (e.Key == Key.Escape && box.Text.Length > 0) { box.Text = ""; e.Handled = true; } };
+            apply();
+        }
+
+        // What a search looks in for a kind of widget.
+        static string Words(WidgetKind kind) { return kind.Id + " " + kind.Name + " " + kind.Category + " " + kind.Keywords; }
+
+        static bool Matches(string[] words, string text)
+        {
+            return words.All(w => text.IndexOf(w, StringComparison.CurrentCultureIgnoreCase) >= 0);
+        }
+
+        // Hides the rows of a card that do not match, without a line above the first one left.
+        static int FilterRows(StackPanel card, List<string> texts, string[] words)
+        {
+            int left = 0;
+            for (int i = 0; i < texts.Count; i++)
+            {
+                var line = (Border)card.Children[i];
+                bool match = Matches(words, texts[i]);
+                line.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
+                if (match) line.BorderThickness = new Thickness(0, left++ == 0 ? 0 : 1, 0, 0);
+            }
+            return left;
+        }
+
+        // A button that opens and closes what is under it: an arrow, a name and a number.
+        Button Fold(string name, string text, string note, out Action<bool> setOpen)
+        {
+            var arrow = new TextBlock
+            {
+                FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 10, Width = 22, VerticalAlignment = VerticalAlignment.Center
+            };
+            var line = new DockPanel();
+            DockPanel.SetDock(arrow, Dock.Left);
+            line.Children.Add(arrow);
+            TextBlock after = Faint(note);
+            DockPanel.SetDock(after, Dock.Right);
+            line.Children.Add(after);
+            line.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold });
+            var button = new Button { Content = line, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(12, 8, 12, 8) };
+            button.Template = (ControlTemplate)XamlReader.Parse(FoldTemplate);
+            AutomationProperties.SetName(button, name);
+            setOpen = open => arrow.Text = open ? "\uE70D" : "\uE76C";
+            return button;
+        }
+
+        // As the other buttons, but with what is in it across the whole width.
+        const string FoldTemplate = @"
+<ControlTemplate TargetType='Button' xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+  <Grid>
+    <Border CornerRadius='5' Background='{TemplateBinding Background}' BorderBrush='{DynamicResource Line}' BorderThickness='1'/>
+    <Border x:Name='over' CornerRadius='5' Background='{DynamicResource Hover}' Opacity='0'/>
+    <ContentPresenter Margin='{TemplateBinding Padding}' VerticalAlignment='Center'/>
+  </Grid>
+  <ControlTemplate.Triggers>
+    <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='over' Property='Opacity' Value='1'/></Trigger>
+  </ControlTemplate.Triggers>
+</ControlTemplate>";
+
+        // The presets, in a group that drops down for each category.
+        Func<string[], int> PresetGroups(StackPanel body)
+        {
+            var whole = new StackPanel();
+            body.Children.Add(whole);
+            whole.Children.Add(new TextBlock { Text = "Presets", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 20, 0, 8) });
+            var groups = new List<Func<string[], int>>();
+            foreach (string each in WidgetCatalog.Categories)
+            {
+                string category = each;
+                List<Preset> presets = WidgetCatalog.Presets.Where(p => WidgetCatalog.Of(p.Kind).Category == category).ToList();
+                if (presets.Count == 0) continue;
+                Action<bool> arrow;
+                Button header = Fold("Category " + category, category, presets.Count.ToString(), out arrow);
+                var number = (TextBlock)((DockPanel)header.Content).Children[1];
+                var grid = new WrapPanel { Margin = new Thickness(-4, 4, -4, 4) };
+                var group = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
+                group.Children.Add(header);
+                group.Children.Add(grid);
+                whole.Children.Add(group);
+
+                Func<string[], int> filter = words =>
+                {
+                    List<bool> match = presets.Select(p => Matches(words,
+                        p.Name + " " + p.Explain + " " + Words(WidgetCatalog.Of(p.Kind)))).ToList();
+                    int count = match.Count(m => m);
+                    // A search opens the groups with something to show.
+                    bool open = words.Length > 0 ? count > 0 : openGroups.Contains(category);
+                    // The pictures are live, so they are made only when first looked at.
+                    if (open && grid.Children.Count == 0)
+                        foreach (Preset preset in presets) grid.Children.Add(PresetCard(preset));
+                    for (int i = 0; i < grid.Children.Count; i++)
+                        grid.Children[i].Visibility = match[i] ? Visibility.Visible : Visibility.Collapsed;
+                    grid.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                    group.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    arrow(open);
+                    number.Text = count.ToString();
+                    return count;
+                };
+                header.Click += delegate
+                {
+                    if (search.Trim().Length > 0) return;
+                    if (!openGroups.Remove(category)) openGroups.Add(category);
+                    filter(new string[0]);
+                };
+                groups.Add(filter);
+            }
+            return words =>
+            {
+                int count = groups.Sum(g => g(words));
+                whole.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                return count;
+            };
+        }
+
+        Func<string[], int> PresetSets(StackPanel body)
+        {
+            var whole = new StackPanel();
+            body.Children.Add(whole);
+            StackPanel card = Section(whole, "Sets");
+            var texts = new List<string>();
             foreach (PresetSet set in WidgetCatalog.Sets)
             {
                 PresetSet chosen = set;
@@ -137,13 +282,23 @@ namespace NeatWindows
                     foreach (string name in chosen.Presets) owner.Widgets.Add(WidgetCatalog.Named(name));
                     Added("Added the set " + chosen.Name + ".");
                 }));
+                texts.Add(chosen.Name + " " + chosen.Explain + " " + string.Join(" ", chosen.Presets));
             }
+            return words =>
+            {
+                int count = FilterRows(card, texts, words);
+                whole.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                return count;
+            };
         }
 
         // Presets the user saved from their own widgets.
-        void OwnPresets(StackPanel body)
+        Func<string[], int> OwnPresets(StackPanel body)
         {
-            StackPanel card = Section(body, "Your presets");
+            var whole = new StackPanel();
+            body.Children.Add(whole);
+            StackPanel card = Section(whole, "Your presets");
+            var texts = new List<string>();
             foreach (Widget p in owner.Config.presets.Where(p => WidgetCatalog.Of(p.kind) != null).ToList())
             {
                 Widget saved = p;
@@ -161,8 +316,47 @@ namespace NeatWindows
                 });
                 delete.Margin = new Thickness(8, 0, 0, 0);
                 buttons.Children.Add(delete);
-                Row(card, saved.name, WidgetCatalog.Of(saved.kind).Name, buttons);
+                WidgetKind kind = WidgetCatalog.Of(saved.kind);
+                Row(card, saved.name, kind.Name, buttons);
+                texts.Add(saved.name + " " + Words(kind));
             }
+            return words =>
+            {
+                int count = FilterRows(card, texts, words);
+                whole.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                return count;
+            };
+        }
+
+        // ---- Connecting Discord
+
+        DiscordSetup guide;
+
+        // The row that opens the guide with pictures, on the pages that ask for an application ID.
+        void DiscordGuide(StackPanel card, Func<string> app, Action<string> setApp, Func<string> people, Action<string> setPeople)
+        {
+            Button start = Button("Set up Discord", "Start guide", () =>
+            {
+                if (guide != null) { guide.Activate(); return; }
+                CommitName();
+                Action<string> everywhere = id =>
+                {
+                    setApp(id);
+                    foreach (Widget w in owner.Config.widgets.Where(w => w.kind == "discord" && w.Get("app") != id).ToList())
+                    {
+                        w.Set("app", id);
+                        owner.Widgets.Changed(w);
+                    }
+                    if (owner.Config.notifications.app.Length > 0) owner.Config.notifications.app = id;
+                    owner.SaveSoon();
+                };
+                guide = new DiscordSetup(owner, root.Resources, app, everywhere, people, setPeople) { Owner = this };
+                // The fields on the page are made again, to show what the guide saved.
+                guide.Closed += delegate { guide = null; commits.Clear(); Build(); };
+                guide.Show();
+            });
+            start.Style = Res("Primary");
+            Row(card, "New to this? Set up step by step", "With a picture of every click. About five minutes.", start);
         }
 
         void SaveAsPreset(Widget widget)
@@ -311,6 +505,11 @@ namespace NeatWindows
             if (kind.Settings.Length > 0)
             {
                 card = Section(body, kind.Name);
+                if (kind.Id == "discord")
+                {
+                    Func<string, string> now = key => { Widget w = owner.Config.widgets.FirstOrDefault(x => x.id == id); return w == null ? "" : w.Get(key); };
+                    DiscordGuide(card, () => now("app"), v => change(w => w.Set("app", v)), () => now("people"), v => change(w => w.Set("people", v)));
+                }
                 foreach (WidgetSetting setting in kind.Settings) SettingRow(card, widget, setting, change);
             }
 

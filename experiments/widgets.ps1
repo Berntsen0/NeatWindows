@@ -275,6 +275,29 @@ try {
   Check 'the settings window opens' { Window }
   Pick 'Pages' 'Widgets'
   Shot-Window 'gallery-dark'
+  # Searching, and the groups that drop down.
+  function Has($name) { [bool](Window).FindFirst($all, (New-Object Windows.Automation.PropertyCondition $A::NameProperty, $name)) }
+  # A card that is hidden is still listed, but as off the screen.
+  function Visible($name) { $e = (Window).FindFirst($all, (New-Object Windows.Automation.PropertyCondition $A::NameProperty, $name)); [bool]$e -and -not $e.Current.IsOffscreen }
+  function Search($text) { (Named 'Search widgets' (Window) Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep -Milliseconds 800 }
+  Check 'the groups start closed' { (Visible 'Category Time') -and -not (Visible 'Add Digital clock') }
+  Search 'sticky'
+  Check 'a search finds a preset in a closed group' { (Visible 'Add Sticky note') -and -not (Visible 'Add Digital clock') -and -not (Visible 'Category Time') }
+  Shot-Window 'search-dark'
+  Press 'Add Sticky note'
+  Check 'and keeps the search after adding it' { (Named 'Search widgets' (Window) Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq 'sticky' -and (Visible 'Add Sticky note') }
+  Search 'todo'
+  Check 'other words for a widget find it' { Visible 'Add To-do list' }
+  Search 'music'
+  Check 'such as music' { (Visible 'Add Spotify') -and (Visible 'Add Media controls') }
+  Search 'zzzz'
+  Check 'a search with no match says so' { (Visible 'No widgets match. Try another word.') -and -not (Visible 'Add Sticky note') }
+  Search ''
+  Check 'clearing it closes the groups again' { (Visible 'Category Time') -and -not (Visible 'Add Sticky note') -and -not (Visible 'Add Digital clock') }
+  Write-Config @{ hotkey = @('F24'); visibleSeconds = 1.5; folders = @(); look = $look; taskbar = @{ city = 'Oslo' } }
+  Start-Sleep -Milliseconds 2500
+  foreach ($c in 'Time', 'Weather', 'Performance', 'Notes', 'Media', 'Apps and messages', 'Other') { Press "Category $c" }
+  Shot-Window 'groups-dark'
   $names = (Window).FindAll($all, (New-Object Windows.Automation.PropertyCondition $A::ControlTypeProperty, ([Windows.Automation.ControlType]::Button))) |
     ForEach-Object { $_.Current.Name } | Where-Object { $_ -like 'Add *' -and $_ -notlike 'Add set*' -and $_ -ne 'Add widgets' }
   "presets in the gallery: $($names.Count)"
@@ -289,6 +312,41 @@ try {
   $i = 0
   foreach ($item in $items) { $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 200; if ($i++ -eq 0) { Shot-Window 'detail-dark' } }
   Check 'and every one can be opened there' { -not (Test-Path "$cfg.errors.log") }
+  # The guide that connects Discord, up to the last step, which would talk to the real app.
+  $rows = (Named 'Your widgets' (Window) List).FindAll($all, (New-Object Windows.Automation.PropertyCondition $A::ControlTypeProperty, ([Windows.Automation.ControlType]::ListItem)))
+  ($rows | Where-Object { $_.Current.Name -like 'Discord*' } | Select-Object -First 1).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 400
+  Press 'Set up Discord'
+  function Guide { $A::RootElement.FindFirst($all, (New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition $A::ProcessIdProperty, $script:app.Id), (New-Object Windows.Automation.PropertyCondition $A::NameProperty, 'Connect Discord'))) }
+  function In-Guide($name) { Named $name (Guide) }
+  function Do-Guide($name) { (In-Guide $name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 400 }
+  function Type-Guide($name, $text) { (In-Guide $name).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep -Milliseconds 400 }
+  function Shot-Guide($n) { Start-Sleep -Milliseconds 400; $h = [IntPtr](Guide).Current.NativeWindowHandle; $r = [In]::Rect($h); $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); [In]::PrintWindow($h, $dc, 2) | Out-Null; $g.ReleaseHdc($dc); $b.Save("$work\$n.png"); $g.Dispose(); $b.Dispose() }
+  Check 'the guide opens' { Guide }
+  foreach ($n in 1..4) { Shot-Guide "guide-$n"; Do-Guide 'Next' }
+  Check 'it waits for an application ID' { -not (In-Guide 'Next').Current.IsEnabled }
+  Type-Guide 'Application ID' 'abc'
+  Check 'and refuses a wrong one' { -not (In-Guide 'Next').Current.IsEnabled }
+  Type-Guide 'Application ID' '123456789012345678'
+  Check 'and takes a right one' { (In-Guide 'Next').Current.IsEnabled -and ((Config).widgets | Where-Object kind -eq 'discord').options.app -eq '123456789012345678' }
+  Shot-Guide 'guide-5'; Do-Guide 'Next'
+  Type-Guide 'Message link' 'https://discord.com/channels/111111111111111111/222222222222222222'
+  Check 'a link from a server is refused' { -not (In-Guide 'Add person').Current.IsEnabled }
+  Type-Guide "Person's name" 'Alex'
+  Type-Guide 'Message link' 'https://discord.com/channels/@me/333333333333333333/444444444444444444'
+  Do-Guide 'Add person'
+  Check 'a person is added' { (In-Guide 'Next').Current.IsEnabled -and ((Config).widgets | Where-Object kind -eq 'discord').options.people -like 'Alex = *333333333333333333*' }
+  Shot-Guide 'guide-6'
+  Do-Guide 'Next'; Start-Sleep 3
+  Shot-Guide 'guide-7'
+  Check 'the last step does not claim success for a made-up ID' { -not (Guide).FindFirst($all, (New-Object Windows.Automation.PropertyCondition $A::NameProperty, 'Connected. You are done.')) }
+  Do-Guide 'Back'
+  Do-Guide 'Remove Alex'
+  Check 'and removed' { -not (In-Guide 'Next').Current.IsEnabled }
+  (Guide).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); Start-Sleep -Milliseconds 500
+  Pick 'Pages' 'Notifications'
+  Check 'the notifications page has the guide too' { Named 'Set up Discord' }
+  Pick 'Pages' 'Widgets'
+  $items = (Named 'Your widgets' (Window) List).FindAll($all, (New-Object Windows.Automation.PropertyCondition $A::ControlTypeProperty, ([Windows.Automation.ControlType]::ListItem)))
   $items[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 300
   $first = (Config).widgets[0].id
   Pick 'Show' 'With the folders'
@@ -321,6 +379,7 @@ try {
   Start-Process $exe -ArgumentList "`"$cfg`" --settings" -Wait
   Check 'the settings window opens again' { Window }
   Pick 'Pages' 'Widgets'
+  Press 'Category Time'
   Shot-Window 'gallery-light'
   foreach ($s in 'Everyday', 'Focus', 'Computer', 'Calm') { Press "Add set: $s" }
   Check 'the sets add their widgets' { (Config).widgets.Count -eq 10 }

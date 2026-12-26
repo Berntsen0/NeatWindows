@@ -289,6 +289,8 @@ namespace NeatWindows
             if (owner.Notifier.Problem != null) banners.Children.Add(Faint(owner.Notifier.Problem));
 
             card = Section(body, "Discord");
+            DiscordGuide(card, () => owner.Notifier.DiscordApp, v => { owner.Config.notifications.app = v; owner.SaveSoon(); },
+                () => owner.Notifier.DiscordPeople, v => { owner.Config.notifications.people = v; owner.SaveSoon(); });
             TextBox app = Field("Application ID", owner.Notifier.DiscordApp, 200);
             app.TextChanged += delegate { owner.Config.notifications.app = app.Text.Trim(); owner.SaveSoon(); };
             Row(card, "Application ID", "Of your own application. Taken from the Discord widget until you change it.", app);
@@ -1029,7 +1031,7 @@ namespace NeatWindows
 
         // ---- Colours
 
-        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+        [DllImport("dwmapi.dll")] internal static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
         // Puts the theme's colours in the window's resources; everything drawn follows.
         void Paint()

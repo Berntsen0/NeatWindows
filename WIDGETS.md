@@ -5,7 +5,7 @@ Widgets are small live panels on the desktop: clocks, notes, weather and more. L
 ## Add one
 
 1. Open the widgets page: right-click the empty desktop and choose **Add widget...**, or use the NeatWindows icon near the clock.
-2. Click a preset. It appears in a free place, starting at the top right of the main screen.
+2. Open a group (**Time**, **Weather**, **Performance**, **Notes**, **Media**, **Apps and messages** or **Other**), or type in the search box. Click a preset. It appears in a free place, starting at the top right of the main screen.
 3. Drag it where you want it.
 
 **Sets** add several at once: Everyday, Focus, Computer and Calm.
@@ -83,7 +83,7 @@ The weather widget and the quick panel send the city name to open-meteo.com, eve
 
 The Spotify widget asks Windows what Spotify is playing. It needs no sign-in and sends nothing. It reads the Spotify app, not Spotify in a web browser, and needs Windows 10 version 1809 or later.
 
-The Discord widget talks to the Discord app on this PC, so it also works with Do Not Disturb on and with notifications off. Set it up once:
+The Discord widget talks to the Discord app on this PC, so it also works with Do Not Disturb on and with notifications off. Set it up once. The easy way: in the widget's settings choose **Start guide**, which shows a picture of every click and checks what you paste. By hand, with an application of your own:
 
 1. At https://discord.com/developers/applications, make a **New Application**. Under **OAuth2**, add the redirect `http://localhost`, turn on **Public Client** and save.
 2. Put its **Application ID** in the widget's settings.
@@ -127,7 +127,7 @@ A kind that this version does not know is left in the file and not shown.
 ## For developers: adding a kind
 
 1. Write a class in `WidgetViews.cs` that extends `WidgetView`. `Build` makes the content, and `Tick` is called once a second while it shows. Keep everything that must last in the widget's options, because the view is made again after every change.
-2. Add a `WidgetKind` to `WidgetCatalog.Kinds`, with its size and its `WidgetSetting` list. The settings page is made from that list.
+2. Add a `WidgetKind` to `WidgetCatalog.Kinds`, with its `Category`, its size and its `WidgetSetting` list. The settings page is made from that list.
 3. Add a `Preset` or two.
 
 Rules: draw with the colours of the `WidgetContext`, do slow work (disk, network) away from the window thread, and check `C.Preview` before doing anything that acts, because the settings page builds a view for its picture.

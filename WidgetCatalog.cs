@@ -52,6 +52,8 @@ namespace NeatWindows
     class WidgetKind
     {
         public string Id, Name, Explain;
+        public string Keywords = "";             // other words a search finds it by
+        public string Category = "Other";       // the group under Add widgets; one of WidgetCatalog.Categories
         public char Glyph;                       // from Segoe MDL2 Assets
         public Size Size;                        // the usual size, before scaling
         public bool Resizable;
@@ -94,11 +96,14 @@ namespace NeatWindows
     {
         static readonly WidgetSetting Hours = WidgetSetting.Choice("hours", "Clock", "How the time is written.", "24", "24 hour", "12", "12 hour");
 
+        // In the order they are listed under Add widgets.
+        public static readonly string[] Categories = { "Time", "Weather", "Performance", "Notes", "Media", "Apps and messages", "Other" };
+
         public static readonly WidgetKind[] Kinds =
         {
             new WidgetKind
             {
-                Id = "clock", Name = "Clock", Glyph = '\uE823', Explain = "The time, digital or with hands.", Size = new Size(220, 110),
+                Id = "clock", Keywords = "time watch", Category = "Time", Name = "Clock", Glyph = '\uE823', Explain = "The time, digital or with hands.", Size = new Size(220, 110),
                 Fit = w => w.Get("face") == "analog" ? new Size(180, 196) : new Size(w.Flag("seconds", false) ? 260 : 220, w.Flag("date", true) ? 112 : 90),
                 NewView = () => new ClockView(),
                 Settings = new[]
@@ -110,7 +115,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "worldclock", Name = "World clock", Glyph = '\uE774', Explain = "The time in other cities.", Size = new Size(220, 120),
+                Id = "worldclock", Keywords = "timezone", Category = "Time", Name = "World clock", Glyph = '\uE774', Explain = "The time in other cities.", Size = new Size(220, 120),
                 Fit = w => new Size(220, 30 + 33 * Math.Max(1, WorldClockView.Names(w.Get("cities", WorldClockView.Usual)).Length)),
                 NewView = () => new WorldClockView(),
                 Settings = new[]
@@ -121,14 +126,14 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "date", Name = "Date", Glyph = '\uE787', Explain = "Today in large figures.", Size = new Size(170, 150),
+                Id = "date", Category = "Time", Name = "Date", Glyph = '\uE787', Explain = "Today in large figures.", Size = new Size(170, 150),
                 Fit = w => new Size(170, w.Flag("week", false) ? 166 : 150),
                 NewView = () => new DateView(),
                 Settings = new[] { WidgetSetting.Toggle("week", "Week number", "Add the number of the week.", false) }
             },
             new WidgetKind
             {
-                Id = "calendar", Name = "Calendar", Glyph = '\uE8BF', Explain = "A month, with arrows to the others.", Size = new Size(240, 210),
+                Id = "calendar", Category = "Time", Name = "Calendar", Glyph = '\uE8BF', Explain = "A month, with arrows to the others.", Size = new Size(240, 210),
                 Fit = w => new Size(w.Flag("weeks", false) ? 268 : 240, 212),
                 NewView = () => new CalendarView(),
                 Settings = new[]
@@ -139,7 +144,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "countdown", Name = "Countdown", Glyph = '\uE916', Explain = "Days left until a date.", Size = new Size(190, 140),
+                Id = "countdown", Keywords = "birthday", Category = "Time", Name = "Countdown", Glyph = '\uE916', Explain = "Days left until a date.", Size = new Size(190, 140),
                 NewView = () => new CountdownView(),
                 Settings = new[]
                 {
@@ -150,7 +155,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "timer", Name = "Timer", Glyph = '\uE917', Explain = "Countdown, stopwatch or work timer.", Size = new Size(200, 140),
+                Id = "timer", Keywords = "pomodoro alarm", Category = "Time", Name = "Timer", Glyph = '\uE917', Explain = "Countdown, stopwatch or work timer.", Size = new Size(200, 140),
                 NewView = () => new TimerView(),
                 Settings = new[]
                 {
@@ -163,7 +168,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "greeting", Name = "Greeting", Glyph = '\uE76E', Explain = "Good morning, with your name or a message.", Size = new Size(340, 100),
+                Id = "greeting", Category = "Other", Name = "Greeting", Glyph = '\uE76E', Explain = "Good morning, with your name or a message.", Size = new Size(340, 100),
                 Resizable = true, MinSize = new Size(180, 80),
                 NewView = () => new GreetingView(),
                 Settings = new[]
@@ -174,7 +179,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "weather", Name = "Weather", Glyph = '\uE753', Explain = "Now and the days ahead, from open-meteo.com.", Size = new Size(250, 90),
+                Id = "weather", Keywords = "forecast temperature", Category = "Weather", Name = "Weather", Glyph = '\uE753', Explain = "Now and the days ahead, from open-meteo.com.", Size = new Size(250, 90),
                 Fit = w => new Size(w.Number("days", 0, 0, 5) > 3 ? 290 : 250,
                     86 + (w.Flag("details", false) ? 18 : 0) + (w.Number("days", 0, 0, 5) > 0 ? 88 : 0)),
                 NewView = () => new WeatherView(),
@@ -188,7 +193,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "system", Name = "System", Glyph = '\uE950', Explain = "Processor, memory, disks, battery and network.", Size = new Size(230, 90),
+                Id = "system", Keywords = "cpu ram processor memory performance", Category = "Performance", Name = "System", Glyph = '\uE950', Explain = "Processor, memory, disks, battery and network.", Size = new Size(230, 90),
                 Fit = w => new Size(230, 26 + 32 * Math.Max(1, SystemView.RowsOf(w))),
                 NewView = () => new SystemView(),
                 Settings = new[]
@@ -203,7 +208,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "note", Name = "Note", Glyph = '\uE70B', Explain = "Write straight on the desktop.", Size = new Size(230, 180),
+                Id = "note", Keywords = "memo text", Category = "Notes", Name = "Note", Glyph = '\uE70B', Explain = "Write straight on the desktop.", Size = new Size(230, 180),
                 Resizable = true,
                 NewView = () => new NoteView(),
                 Settings = new[]
@@ -214,14 +219,14 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "todo", Name = "To-do list", Glyph = '\uE9D5', Explain = "Tasks to tick off.", Size = new Size(250, 240),
+                Id = "todo", Keywords = "todo tasks checklist", Category = "Notes", Name = "To-do list", Glyph = '\uE9D5', Explain = "Tasks to tick off.", Size = new Size(250, 240),
                 Resizable = true, MinSize = new Size(160, 120),
                 NewView = () => new TodoView(),
                 Settings = new[] { WidgetSetting.Field(Setting.Text, "title", "Title", "Above the list.", "To do") }
             },
             new WidgetKind
             {
-                Id = "launcher", Name = "Launcher", Glyph = '\uE71D', Explain = "Apps and files, one click away.", Size = new Size(260, 120),
+                Id = "launcher", Keywords = "shortcuts apps dock", Category = "Apps and messages", Name = "Launcher", Glyph = '\uE71D', Explain = "Apps and files, one click away.", Size = new Size(260, 120),
                 Resizable = true, MinSize = new Size(90, 70),
                 NewView = () => new LauncherView(),
                 Settings = new[]
@@ -232,7 +237,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "photos", Name = "Photo frame", Glyph = '\uE91B', Explain = "The pictures of a folder, one after another.", Size = new Size(260, 190),
+                Id = "photos", Keywords = "pictures images slideshow", Category = "Media", Name = "Photo frame", Glyph = '\uE91B', Explain = "The pictures of a folder, one after another.", Size = new Size(260, 190),
                 Resizable = true,
                 NewView = () => new PhotosView(),
                 Settings = new[]
@@ -245,14 +250,14 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "media", Name = "Media controls", Glyph = '\uE768', Explain = "Play, pause, skip and volume.", Size = new Size(230, 100),
+                Id = "media", Keywords = "music audio sound", Category = "Media", Name = "Media controls", Glyph = '\uE768', Explain = "Play, pause, skip and volume.", Size = new Size(230, 100),
                 Fit = w => new Size(230, w.Flag("volume", true) ? 100 : 60),
                 NewView = () => new MediaView(),
                 Settings = new[] { WidgetSetting.Toggle("volume", "Volume", "A slider and a mute button.", true) }
             },
             new WidgetKind
             {
-                Id = "spotify", Name = "Spotify", Glyph = '\uE8D6', Explain = "The song, its cover and the buttons.", Size = new Size(320, 110),
+                Id = "spotify", Keywords = "music songs", Category = "Media", Name = "Spotify", Glyph = '\uE8D6', Explain = "The song, its cover and the buttons.", Size = new Size(320, 110),
                 Fit = w => w.Get("layout") == "large" ? new Size(220, w.Flag("progress", true) ? 312 : 294) : new Size(320, 110),
                 NewView = () => new SpotifyView(),
                 Settings = new[]
@@ -263,7 +268,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "discord", Name = "Discord", Glyph = '\uE8BD', Explain = "Messages and calls from people you choose.", Size = new Size(260, 160),
+                Id = "discord", Keywords = "chat calls", Category = "Apps and messages", Name = "Discord", Glyph = '\uE8BD', Explain = "Messages and calls from people you choose.", Size = new Size(260, 160),
                 Resizable = true,
                 NewView = () => new DiscordView(),
                 Settings = new[]
@@ -275,7 +280,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "script", Name = "Script", Glyph = '\uE756', Explain = "What a script of yours writes out.", Size = new Size(300, 200),
+                Id = "script", Keywords = "powershell", Category = "Other", Name = "Script", Glyph = '\uE756', Explain = "What a script of yours writes out.", Size = new Size(300, 200),
                 Resizable = true,
                 NewView = () => new ScriptView(),
                 Settings = new[]
@@ -289,7 +294,7 @@ namespace NeatWindows
             },
             new WidgetKind
             {
-                Id = "textfile", Name = "Text file", Glyph = '\uE8A5', Explain = "Shows a text file and follows its changes.", Size = new Size(300, 220),
+                Id = "textfile", Category = "Notes", Name = "Text file", Glyph = '\uE8A5', Explain = "Shows a text file and follows its changes.", Size = new Size(300, 220),
                 Resizable = true,
                 NewView = () => new TextFileView(),
                 Settings = new[]

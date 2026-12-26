@@ -45,7 +45,7 @@ namespace NeatWindows
 
         static readonly object gate = new object();
         static readonly Dictionary<string, Talk> talks = new Dictionary<string, Talk>();
-        static string app = "", self = "", failure = "";
+        static string app = "", self = "", failure = "", refused = "";
         static DiscordState state = DiscordState.Connecting;
         static bool signIn;
         static Thread thread;
@@ -56,7 +56,9 @@ namespace NeatWindows
 
         public static DiscordState State { get { lock (gate) return state; } }
         public static string Failure { get { lock (gate) return failure; } }
-        public static void SignIn() { lock (gate) signIn = true; }
+        // Why the last try to sign in did not work, or empty. Kept while the next try is offered.
+        public static string Refused { get { lock (gate) return refused; } }
+        public static void SignIn() { lock (gate) { signIn = true; refused = ""; } }
 
         // Starts listening, if not already, to these direct messages.
         public static void Listen(string appId, IEnumerable<string> channels)
@@ -125,7 +127,14 @@ namespace NeatWindows
             while (true)
             {
                 try { Session(); }
-                catch (Exception ex) { lock (gate) { if (state != DiscordState.NoDiscord) { state = DiscordState.Failed; failure = ex.Message; } } }
+                catch (Exception ex)
+                {
+                    lock (gate)
+                    {
+                        if (state == DiscordState.SigningIn) refused = ex.Message;
+                        if (state != DiscordState.NoDiscord) { state = DiscordState.Failed; failure = ex.Message; }
+                    }
+                }
                 if (pipe != null) pipe.Dispose();
                 pipe = null;
                 Thread.Sleep(10000);
@@ -143,12 +152,13 @@ namespace NeatWindows
                 foreach (Talk t in talks.Values) { t.Listening = false; t.Voices.Clear(); }
             }
             Connect();
+            lock (gate) if (state == DiscordState.NoDiscord) state = DiscordState.Connecting;
             reading = null;
             received.Clear();
             Send(0, new Json { { "v", 1 }, { "client_id", id } });
             Next(10000, true);
             SignInTo(id);
-            Set(DiscordState.Connected);
+            lock (gate) { state = DiscordState.Connected; refused = ""; }
             while (true)
             {
                 List<string> added;
