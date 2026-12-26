@@ -8,9 +8,13 @@ Small dots just under the top right corner of every screen (choose which under *
 | Red with a number | Discord messages | click it, go to Discord, or reply. None shows for messages while Discord is in front |
 | Pulsing amber, C or Co | Claude or Codex needs your answer | click it or answer |
 | Blue, C or Co | Claude or Codex has finished | click it, switch to the editor, or send the next prompt |
-| Grey with a number | Notifications from other programs | click it (opens the action centre) or clear them there |
+| Grey with a number | Notifications from other programs | click it for the list, then click an entry, its × or **Clear all**; or clear them in the action centre |
 
 **Notifications cannot be shown over exclusive fullscreen.** A game in that mode covers the dots on its own screen; the other screens still show them. Borderless full screen should not cover them.
+
+## The list behind the grey dot
+
+Clicking the grey dot opens the notifications under it. Clicking one brings up the program that sent it, or starts it. Windows does not say which page or message it was about, so it cannot go straight there. The list closes when you click the dot again, or 12 seconds after the mouse leaves it.
 
 ## Sounds
 

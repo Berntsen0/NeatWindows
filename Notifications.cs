@@ -1,7 +1,7 @@
 // Neat notifications: small dots near the top right corner, over all windows, in place of banners.
 // Green pulses for a Discord call, red counts Discord messages, blue and amber are Claude and Codex
 // (finished, and waiting for an answer), and grey counts other programs' notifications. A click opens
-// what the dot is about and takes it away.
+// what the dot is about and takes it away; the grey one opens into a list first.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -74,6 +74,7 @@ namespace NeatWindows
             public bool Pulse;
             public Chime Chime;
             public int Count = 1;   // how many it stands for
+            public bool Expands;    // a click shows the list under the dots
             public Action Click;
         }
 
@@ -101,6 +102,8 @@ namespace NeatWindows
         string drawn = "";
         int ticks;
         DateTime examplesUntil;
+        string openOn;                   // the screen whose list is open
+        DateTime openUsed;               // when the mouse was last over it
         Dictionary<string, int> heard;   // what each dot stood for the last time
         string foreground = "";
 
@@ -366,6 +369,115 @@ namespace NeatWindows
                 && listened.Contains(n.Title.Trim(), StringComparer.OrdinalIgnoreCase))));
         }
 
+        // Goes to the program that sent one: its window if it has one, else starts it. Windows does not
+        // tell which page or message the notification was about.
+        void Visit(WindowsNote n)
+        {
+            IntPtr found = IntPtr.Zero;
+            EnumWindows((h, l) =>
+            {
+                if (!IsWindowVisible(h) || GetWindowText(h, new StringBuilder(2), 2) == 0) return true;
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                string name = Name(pid);
+                if (name.Length < 4 || name == "explorer" || (n.App.IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0
+                    && n.AppName.IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0)) return true;
+                found = h;
+                return false;
+            }, IntPtr.Zero);
+            if (found != IntPtr.Zero)
+            {
+                if (IsIconic(found)) ShowWindow(found, 9);
+                SetForegroundWindow(found);
+            }
+            // Balloons from tray icons have no program that can be started.
+            else if (n.App.Length == 0 || n.App.StartsWith("Microsoft.Explorer.Notification", StringComparison.OrdinalIgnoreCase)) Open("ms-actioncenter:");
+            else Open("shell:AppsFolder\\" + n.App);
+        }
+
+        static List<WindowsNote> Samples()
+        {
+            return new List<WindowsNote>
+            {
+                new WindowsNote { AppName = "Mail", Title = "Example: a new message", Text = "This is what another program's notification looks like." },
+                new WindowsNote { AppName = "Steam", Title = "Example: download finished", Text = "Click an entry to go to the program." }
+            };
+        }
+
+        // The notifications behind the grey dot, newest first.
+        FrameworkElement List()
+        {
+            bool example = DateTime.UtcNow < examplesUntil;
+            var all = new StackPanel();
+            foreach (WindowsNote each in (example ? Samples() : notes.AsEnumerable().Reverse().ToList()))
+            {
+                WindowsNote n = each;
+                var words = new StackPanel();
+                words.Children.Add(Line(n.AppName.Length > 0 ? n.AppName : "Notification", 11, Theme.Faint));
+                if (n.Title.Length > 0) words.Children.Add(Line(n.Title, 13, Theme.Text));
+                if (n.Text.Length > 0) words.Children.Add(Line(n.Text, 12, Theme.Faint));
+                var away = Line("\u00D7", 18, Theme.Faint);
+                away.Padding = new Thickness(8, 0, 2, 4);
+                away.VerticalAlignment = VerticalAlignment.Top;
+                away.ToolTip = "Take away";
+                away.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    notes.Remove(n);
+                    Redraw();
+                };
+                var both = new DockPanel();
+                DockPanel.SetDock(away, Dock.Right);
+                both.Children.Add(away);
+                both.Children.Add(words);
+                var entry = new Border { Child = both, Padding = new Thickness(10, 7, 8, 7), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent, Cursor = Cursors.Hand };
+                entry.MouseEnter += delegate { entry.Background = Theme.Hover; };
+                entry.MouseLeave += delegate { entry.Background = Brushes.Transparent; };
+                entry.MouseLeftButtonUp += delegate
+                {
+                    if (example) return;
+                    notes.Remove(n);
+                    openOn = null;
+                    Redraw();
+                    Visit(n);
+                };
+                all.Children.Add(entry);
+            }
+            var clear = Line("Clear all", 12, Theme.Faint);
+            clear.HorizontalAlignment = HorizontalAlignment.Right;
+            clear.Padding = new Thickness(10, 6, 10, 4);
+            clear.Cursor = Cursors.Hand;
+            clear.MouseLeftButtonUp += delegate
+            {
+                if (example) examplesUntil = DateTime.MinValue;
+                else notes.Clear();
+                openOn = null;
+                Redraw();
+            };
+            all.Children.Add(clear);
+            return new Border
+            {
+                Width = 320, Background = Theme.Solid, BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(4), HorizontalAlignment = HorizontalAlignment.Right,
+                Child = new ScrollViewer { Content = all, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }
+            };
+        }
+
+        static TextBlock Line(string text, double size, Brush colour)
+        {
+            return new TextBlock
+            {
+                Text = text, FontFamily = new FontFamily("Segoe UI"), FontSize = size, Foreground = colour, Background = Brushes.Transparent,
+                TextWrapping = TextWrapping.Wrap, MaxHeight = size * 4.2, TextTrimming = TextTrimming.CharacterEllipsis
+            };
+        }
+
+        void Redraw()
+        {
+            drawn = "";
+            Tick();
+        }
+
         void AddOthers(List<Dot> dots)
         {
             if (notes.Count == 0) return;
@@ -375,11 +487,7 @@ namespace NeatWindows
             {
                 Key = "others", Colour = Grey, Mark = Number(notes.Count), Chime = Chime.Other, Count = notes.Count,
                 Tip = string.Join("\n", lines.ToArray()),
-                Click = () =>
-                {
-                    notes.Clear();
-                    Open("ms-actioncenter:");
-                }
+                Expands = true
             });
         }
 
@@ -390,7 +498,7 @@ namespace NeatWindows
             dots.Add(new Dot { Key = "e2", Colour = Red, Mark = "3", Tip = "Discord messages", Click = gone });
             dots.Add(new Dot { Key = "e3", Colour = Amber, Pulse = true, Mark = "C", Tip = "Claude needs your answer", Click = gone });
             dots.Add(new Dot { Key = "e4", Colour = Blue, Mark = "Co", Tip = "Codex has finished", Click = gone });
-            dots.Add(new Dot { Key = "e5", Colour = Grey, Mark = "2", Tip = "Other notifications", Click = gone });
+            dots.Add(new Dot { Key = "e5", Colour = Grey, Mark = "2", Tip = "Other notifications", Expands = true });
         }
 
         // ---- The dots themselves
@@ -404,7 +512,12 @@ namespace NeatWindows
                 windows[gone].Close();
                 windows.Remove(gone);
             }
-            string now = string.Join("\n", dots.Select(d => d.Key + "|" + d.Mark + "|" + d.Tip).ToArray());
+            Window open;
+            // The list closes with its dot, and when the mouse has been elsewhere for a while.
+            if (openOn != null && windows.TryGetValue(openOn, out open) && open.IsMouseOver) openUsed = DateTime.UtcNow;
+            if (!dots.Any(d => d.Expands) || DateTime.UtcNow - openUsed > TimeSpan.FromSeconds(12)) openOn = null;
+            string now = string.Join("\n", dots.Select(d => d.Key + "|" + d.Mark + "|" + d.Tip).ToArray())
+                + "|" + openOn + "|" + string.Join(",", notes.Select(n => n.Id.ToString()).ToArray());
             bool changed = now != drawn;
             drawn = now;
             foreach (Forms.Screen screen in screens)
@@ -414,9 +527,12 @@ namespace NeatWindows
                 if (added) windows[screen.DeviceName] = window = Make(screen.DeviceName);
                 if (changed || added)
                 {
-                    var row = (StackPanel)window.Content;
-                    row.Children.Clear();
-                    foreach (Dot d in dots) row.Children.Add(Make(d));
+                    var all = (StackPanel)window.Content;
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                    foreach (Dot d in dots) row.Children.Add(Make(d, screen.DeviceName));
+                    all.Children.Clear();
+                    all.Children.Add(row);
+                    if (openOn == screen.DeviceName) all.Children.Add(List());
                 }
                 if (!window.IsVisible) window.Show();
                 Place(window, screen);
@@ -429,7 +545,7 @@ namespace NeatWindows
             {
                 Title = "NeatWindows notifications", WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
                 ShowInTaskbar = false, ShowActivated = false, Topmost = true, ResizeMode = ResizeMode.NoResize,
-                SizeToContent = SizeToContent.WidthAndHeight, Content = new StackPanel { Orientation = Orientation.Horizontal },
+                SizeToContent = SizeToContent.WidthAndHeight, Content = new StackPanel(),
                 Left = -10000, Top = 0
             };
             Native.HideFromAltTab(window);
@@ -463,6 +579,7 @@ namespace NeatWindows
         void Hide()
         {
             drawn = "";
+            openOn = null;
             foreach (Window window in windows.Values)
             {
                 ((StackPanel)window.Content).Children.Clear();   // ends the pulsing
@@ -470,7 +587,7 @@ namespace NeatWindows
             }
         }
 
-        FrameworkElement Make(Dot d)
+        FrameworkElement Make(Dot d, string screen)
         {
             double size = d.Mark.Length == 0 ? 14 : 18;
             var colour = new SolidColorBrush(d.Colour);
@@ -506,11 +623,18 @@ namespace NeatWindows
                     IsHitTestVisible = false
                 });
             Action click = d.Click;
+            bool expands = d.Expands;
             dot.MouseLeftButtonUp += delegate
             {
-                click();
-                drawn = "";
-                Tick();
+                if (expands)
+                {
+                    openOn = openOn == screen ? null : screen;
+                    openUsed = DateTime.UtcNow;
+                    // Examples stay long enough to look at the list.
+                    if (DateTime.UtcNow < examplesUntil) examplesUntil = DateTime.UtcNow.AddSeconds(15);
+                }
+                else click();
+                Redraw();
             };
             return dot;
         }
