@@ -33,6 +33,7 @@ Some of what NeatWindows does is also what harmful programs do, so here is what,
 | Takes a picture of the screen when it shows a blurred or glass background | To draw the blur. They stay in memory and are not saved or sent | [FolderView.cs](FolderView.cs), [Glass.cs](Glass.cs) |
 | Reads Codex's session logs, and is told by Claude Code's hooks if you add them, only while the dots are on | To show when they finish or wait for you | [AgentSignals.cs](AgentSignals.cs) |
 | Reads other programs' notifications and turns off their banners, only while the dots are on | To show dots instead. The banners come back when it exits | [WindowsNotes.cs](WindowsNotes.cs) |
+| If you run it as administrator: starts itself again with the ordinary rights that Explorer has | Windows does not let you drop icons on a program that has more rights than Explorer | [Rights.cs](Rights.cs) |
 | Runs scripts that you put in a script widget | You choose the script, and it runs with your rights | [WidgetViews.cs](WidgetViews.cs) |
 
 Keys you press in other programs are not recorded. Your settings, the names of the files in your folders, and what you write in notes and lists are kept unencrypted in `config.json` beside the program, with copies in `backups`. None of it is sent.

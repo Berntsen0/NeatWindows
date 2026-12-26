@@ -23,7 +23,7 @@ using Forms = System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("NeatWindows")]
 [assembly: System.Reflection.AssemblyProduct("NeatWindows")]
-[assembly: System.Reflection.AssemblyVersion("0.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.7.1.0")]
 
 namespace NeatWindows
 {
@@ -1076,8 +1076,10 @@ namespace NeatWindows
 
         public void RestoreAll()
         {
-            List<string> missing = DesktopFiles.RestoreAll(config);
+            List<string> failed = DesktopFiles.RestoreAll(config);
             Save();
+            SayStillHidden(failed);
+            List<string> missing = failed.Where(m => !DesktopFiles.Exists(m)).ToList();
             if (missing.Count > 0)
                 Tell("Not found, so possibly still hidden: " + string.Join(", ", missing.Select(m => Path.GetFileName(m)).ToArray()));
         }
@@ -1180,10 +1182,11 @@ namespace NeatWindows
         public void RemoveApps(Folder folder, List<string> apps, System.Drawing.Point? dropPx)
         {
             int n = 0;
+            var failed = new List<string>();
             foreach (string app in apps)
             {
                 folder.apps.RemoveAll(a => string.Equals(a, app, StringComparison.OrdinalIgnoreCase));
-                Unfile(app);
+                if (!Unfile(app)) failed.Add(app);
                 if (dropPx == null) continue;
                 string icon = app;
                 if (!DesktopFiles.OnDesktop(app))
@@ -1197,6 +1200,7 @@ namespace NeatWindows
             }
             Save();
             Changed(folder);
+            SayStillHidden(failed);
         }
 
         // The closed folder at a place on the screen (in pixels), or null.
@@ -1309,11 +1313,20 @@ namespace NeatWindows
             if (DesktopLayer.Focused) OpenView(folder, at ?? Forms.Cursor.Position);
         }
 
-        // Show the desktop icon again once no folder holds it.
-        void Unfile(string app)
+        // Show the desktop icon again once no folder holds it. False if that failed.
+        bool Unfile(string app)
         {
-            if (!config.folders.Any(f => f.apps.Contains(app, StringComparer.OrdinalIgnoreCase)))
-                DesktopFiles.Unhide(config, app);
+            return config.folders.Any(f => f.apps.Contains(app, StringComparer.OrdinalIgnoreCase))
+                || DesktopFiles.Unhide(config, app);
+        }
+
+        // Icons on the Public Desktop that were hidden while NeatWindows ran as administrator.
+        void SayStillHidden(List<string> failed)
+        {
+            List<string> refused = failed.Where(f => DesktopFiles.Exists(f) && DesktopFiles.IsHidden(f)).ToList();
+            if (refused.Count > 0)
+                Tell("Still hidden, as only administrators can show it: " + string.Join(", ", refused.Select(f => Path.GetFileNameWithoutExtension(f)).ToArray())
+                    + ". In a Command Prompt run as administrator: attrib -h \"" + refused[0] + "\"");
         }
 
         string FreeName()
@@ -1385,7 +1398,7 @@ namespace NeatWindows
         public void RemoveFolder(Folder folder)
         {
             config.folders.Remove(folder);
-            foreach (string app in folder.apps) Unfile(app);
+            List<string> failed = folder.apps.Where(app => !Unfile(app)).ToList();
             if (config.realIcons) Shortcuts.Delete(folder);
             Shortcuts.Clean(config);
             Save();
@@ -1395,6 +1408,7 @@ namespace NeatWindows
                 tiles.Remove(t);
                 t.Close();
             }
+            SayStillHidden(failed);
         }
     }
 
@@ -1462,6 +1476,9 @@ namespace NeatWindows
                 ? Path.GetFullPath(args[0])
                 : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json");
             string[] message = args.SkipWhile(a => !a.StartsWith("--")).ToArray();
+            // Restoring keeps administrator rights: files on the Public Desktop may need them.
+            bool leaving = message.Length == 1 && (message[0] == "--exit" || message[0] == "--restore");
+            if (!leaving && Rights.Restarted(path)) return;
 
             // One running copy per config file.
             string id = IdFor(path);
@@ -1501,6 +1518,7 @@ namespace NeatWindows
                 }
                 Listen(id, controller, app);
                 if (WindowsVersion.Mismatch != null) controller.Tell(WindowsVersion.Mismatch);   // it still runs
+                if (Rights.Problem != null) controller.Tell(Rights.Problem);
                 if (message.Length > 0) app.Dispatcher.BeginInvoke(new Action(() => controller.Handle(message)));
                 app.Run();
                 controller.Dispose();
