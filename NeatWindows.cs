@@ -57,6 +57,7 @@ namespace NeatWindows
         public TaskbarOptions taskbar { get; set; }
         public List<Widget> widgets { get; set; }
         public List<Widget> presets { get; set; }     // the user's own, each with a name
+        public NotificationOptions notifications { get; set; }
 
         public Config() { doubleClick = true; }      // on unless the file says otherwise
 
@@ -75,6 +76,7 @@ namespace NeatWindows
             c.ids = new Dictionary<string, string>(c.ids ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
             c.look = (c.look ?? new Look()).Check();
             c.taskbar = (c.taskbar ?? new TaskbarOptions()).Check();
+            c.notifications = (c.notifications ?? new NotificationOptions()).Check();
             c.folders.RemoveAll(f => f == null);
             if (c.widgets == null) c.widgets = new List<Widget>();
             c.widgets.RemoveAll(w => w == null);
@@ -162,6 +164,7 @@ namespace NeatWindows
             b.Append("  \"doubleClick\": " + js.Serialize(doubleClick) + ",\r\n");
             b.Append("  \"look\": " + js.Serialize((look ?? new Look()).Check()) + ",\r\n");
             b.Append("  \"taskbar\": " + js.Serialize((taskbar ?? new TaskbarOptions()).Check()) + ",\r\n");
+            b.Append("  \"notifications\": " + js.Serialize((notifications ?? new NotificationOptions()).Check()) + ",\r\n");
             b.Append("  \"hidden\": " + js.Serialize(hidden) + ",\r\n");
             b.Append("  \"ids\": " + js.Serialize(ids ?? new Dictionary<string, string>()) + ",\r\n");
             b.Append("  \"widgets\": [\r\n");
@@ -262,6 +265,7 @@ namespace NeatWindows
         FolderView view;
         SettingsWindow settings;
         readonly WidgetHost widgets;
+        readonly Notifier notifier;
         readonly DispatcherTimer saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         bool visible, dialogOpen;
         bool byHotkey;         // revealed by the press that is still going on
@@ -273,6 +277,7 @@ namespace NeatWindows
             this.configPath = configPath;
             Shortcuts.ConfigPath = configPath;
             widgets = new WidgetHost(this);
+            notifier = new Notifier(this, IsNormalConfig);
             CreateTray();
             mouse = new MouseWatch(ShowDesktopMenu, Pressed);
             bool isNew = !File.Exists(configPath);
@@ -384,6 +389,10 @@ namespace NeatWindows
                         string id;
                         if (config.ids.TryGetValue(h, out id)) next.ids[h] = id;
                     }
+            // Nor what Windows had before its banners were turned off.
+            if (config != null)
+                foreach (var b in config.notifications.bannersBefore)
+                    next.notifications.bannersBefore[b.Key] = b.Value;
             config = next;
             Theme.Use(config.look);
             keys = Config.KeyCodes(config.hotkey);
@@ -406,6 +415,7 @@ namespace NeatWindows
                 Shortcuts.WriteDesktopMenu();
             }
             ApplyTaskbar();
+            notifier.Apply();
             // If the file was edited again since it was read, leave it: it is reloaded in a second.
             if (!File.Exists(configPath) || File.GetLastWriteTimeUtc(configPath) == configWritten) Save();
             if (settings != null) settings.Reload();
@@ -516,6 +526,8 @@ namespace NeatWindows
         // ---- Widgets
 
         public WidgetHost Widgets { get { return widgets; } }
+
+        public Notifier Notifier { get { return notifier; } }
 
         // Opens the settings on the widgets page, at one widget unless it is null.
         public void OpenWidgetSettings(Widget widget)
@@ -634,6 +646,7 @@ namespace NeatWindows
             mouse.Dispose();
             if (saveTimer.IsEnabled) Save();
             widgets.Dispose();
+            notifier.Dispose();
             // While NeatWindows runs its shortcuts are hidden. Show them now, as a way back in.
             if (config.realIcons)
                 foreach (Folder f in config.folders)
@@ -966,6 +979,7 @@ namespace NeatWindows
             if (message.Length == 1 && message[0] == "--exit") { Application.Current.Shutdown(); return; }
             if (message.Length == 1 && message[0] == "--settings") { OpenSettings(null); return; }
             if (message.Length == 1 && message[0] == "--panel") { OpenPanel(); return; }
+            if (message.Length == 1 && message[0] == "--examples") { notifier.Examples(); return; }
             if (view == null && !dialogOpen) ReloadIfEdited();
             if (message.Length == 1 && message[0] == "--new") { NewFolder(); return; }
             if (message.Length > 1 && message[0] == "--new") { NewFolderFrom(message.Skip(1).ToList()); return; }
@@ -1341,10 +1355,16 @@ namespace NeatWindows
     {
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
-        // NeatWindows.exe [config.json] [--folder ID [files...]] [--new [files...]] [--settings] [--restore] [--exit]
+        // NeatWindows.exe [config.json] [--folder ID [files...]] [--new [files...]] [--settings] [--restore] [--examples] [--exit] | --agent claude
         [STAThread]
         static void Main(string[] args)
         {
+            // Run by the hooks of Claude Code: note what happened and leave.
+            if (args.Length == 2 && args[0] == "--agent")
+            {
+                AgentSignals.Hook(args[1]);
+                return;
+            }
             string path = args.Length > 0 && !args[0].StartsWith("--")
                 ? Path.GetFullPath(args[0])
                 : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json");

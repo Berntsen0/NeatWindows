@@ -1,0 +1,35 @@
+# Neat notifications
+
+Small dots just under the top right corner of every screen (choose which under **Screens**), over all windows, in place of notification banners. Hover to see what a dot is about. Click it to go there and take it away. Turn it on and off under **Settings, Notifications**, where **Show examples** shows every dot.
+
+| Dot | Means | Goes away when you |
+| --- | --- | --- |
+| Green, pulsing | Someone is calling on Discord | click it, switch to Discord, or the call ends |
+| Red with a number | Discord messages | click it, go to Discord, or reply. None shows for messages while Discord is in front |
+| Pulsing amber, C or Co | Claude or Codex needs your answer | click it or answer |
+| Blue, C or Co | Claude or Codex has finished | click it, switch to the editor, or send the next prompt |
+| Grey with a number | Notifications from other programs | click it (opens the action centre) or clear them there |
+
+A game in exclusive full screen covers the dots on its own screen; the other screens still show them. Borderless full screen should not cover them.
+
+## Discord
+
+Works with Do Not Disturb on, because it asks the Discord app itself, with your own application. See the Discord widget in [WIDGETS.md](WIDGETS.md) for how to set one up. The application ID and people are taken from that widget until you change them on the Notifications page.
+
+Only direct messages listed under **People** show, at most ten. Discord gives no way to listen to all of them.
+
+## Claude Code
+
+Claude Code reports through hooks in `%USERPROFILE%\.claude\settings.json`. Each runs `NeatWindows.exe` with the arguments `--agent claude`, for the events `Stop`, `PermissionRequest`, `Notification` (permission and input), `PreToolUse` (questions and plans), `PostToolUse`, `UserPromptSubmit` and `SessionEnd`. If the program is moved, change the path there.
+
+## Codex
+
+NeatWindows reads the logs in `%USERPROFILE%\.codex\sessions`. Nothing in Codex needs to be set up. Codex does not log its requests for approval, so those give no dot; its questions do.
+
+## Windows' banners
+
+With **Hide Windows' banners** on, `ShowBanner` is set to 0 for each program under `HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings`. The old values are kept in `config.json` and put back when the setting is turned off or NeatWindows exits. A program that sends its very first notification may still show one banner.
+
+## What is stored and sent
+
+Nothing is sent anywhere except to Discord's own app and sign-in. For Claude and Codex only the session, the state and the folder name are kept. Message texts are not saved.

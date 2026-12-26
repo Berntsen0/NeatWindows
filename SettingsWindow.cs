@@ -21,8 +21,8 @@ namespace NeatWindows
 {
     partial class SettingsWindow : Window
     {
-        const int GeneralPage = 0, AppearancePage = 1, FoldersPage = 2, WidgetsPage = 3, AboutPage = 4;
-        static readonly string[] Pages = { "General", "Appearance", "Folders", "Widgets", "About" };
+        const int GeneralPage = 0, AppearancePage = 1, FoldersPage = 2, WidgetsPage = 3, NotificationsPage = 4, AboutPage = 5;
+        static readonly string[] Pages = { "General", "Appearance", "Folders", "Widgets", "Notifications", "About" };
 
         readonly Controller owner;
         readonly Grid root = new Grid();
@@ -144,6 +144,7 @@ namespace NeatWindows
             else if (page == AppearancePage) Appearance(body);
             else if (page == FoldersPage) Folders(body);
             else if (page == WidgetsPage) WidgetsList(body);
+            else if (page == NotificationsPage) Notifications(body);
             else About(body);
             scroll.Content = body;
             scroll.ScrollToVerticalOffset(offset);
@@ -236,6 +237,72 @@ namespace NeatWindows
                 "Shortcuts on the desktop are a way back in when NeatWindows is not running.", keep);
             keep.Checked += delegate { owner.SetRealIcons(true); };
             keep.Unchecked += delegate { owner.SetRealIcons(false); };
+        }
+
+        // ---- Notifications
+
+        void Notifications(StackPanel body)
+        {
+            NotificationOptions o = owner.Config.notifications;
+            StackPanel card = Section(body, "Neat notifications");
+            Switch(card, "Neat notifications", "Small dots near the top right corner, over all windows. Click one to open it and take it away.",
+                o.on, on => owner.Config.notifications.on = on);
+            Row(card, "Try it", "Shows one of each dot for eight seconds.", Button("Show examples", "Show examples", () => owner.Notifier.Examples()));
+
+            card = Section(body, "Screens");
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                string device = screens[i].DeviceName;
+                Switch(card, "Screen " + (i + 1) + (screens[i].Primary ? " (main)" : ""),
+                    screens[i].Bounds.Width + " \u00D7 " + screens[i].Bounds.Height + (screens[i].Primary ? "" : screens[i].Bounds.X < 0 ? ", left of the main one"
+                        : screens[i].Bounds.X > 0 ? ", right of the main one" : ", above or below the main one"),
+                    !o.screensOff.Contains(device), on =>
+                    {
+                        List<string> off = owner.Config.notifications.screensOff;
+                        off.Remove(device);
+                        if (!on) off.Add(device);
+                    });
+            }
+
+            card = Section(body, "What gets a dot");
+            Switch(card, "Claude Code", "Blue when it has finished, pulsing amber when it needs you. Needs its hooks: see NOTIFICATIONS.md.",
+                o.claude, on => owner.Config.notifications.claude = on);
+            Switch(card, "Codex", "The same, read from Codex's session logs. Requests for approval are not in them.",
+                o.codex, on => owner.Config.notifications.codex = on);
+            Switch(card, "Other programs", "A grey dot that counts Windows notifications.", o.others, on => owner.Config.notifications.others = on);
+            var banners = Switch(card, "Hide Windows' banners", "Only the dots show. The notifications stay in the action centre. Put back when NeatWindows exits.",
+                o.hideBanners, on => owner.Config.notifications.hideBanners = on);
+            if (owner.Notifier.Problem != null) banners.Children.Add(Faint(owner.Notifier.Problem));
+
+            card = Section(body, "Discord");
+            TextBox app = Field("Application ID", owner.Notifier.DiscordApp, 200);
+            app.TextChanged += delegate { owner.Config.notifications.app = app.Text.Trim(); owner.SaveSoon(); };
+            Row(card, "Application ID", "Of your own application. Taken from the Discord widget until you change it.", app);
+            TextBox people = Field("People", owner.Notifier.DiscordPeople, 320);
+            people.HorizontalAlignment = HorizontalAlignment.Left;
+            people.TextChanged += delegate { owner.Config.notifications.people = people.Text.Trim(); owner.SaveSoon(); };
+            Wide(card, "People", "Name = link to the direct message, with commas between. Only these show, at most ten.", people);
+            DiscordState state = Discord.State;
+            Row(card, "Connection", state == DiscordState.Connected ? "Connected." : state == DiscordState.NoDiscord ? "Discord is not running."
+                : state == DiscordState.Failed ? "Could not connect: " + Discord.Failure : state == DiscordState.SigningIn ? "Approve the request in Discord."
+                : state == DiscordState.NeedsSignIn ? "Sign in to allow it." : "Connecting.",
+                Button("Sign in", "Sign in", () => Discord.SignIn()));
+        }
+
+        StackPanel Switch(StackPanel card, string name, string explain, bool value, Action<bool> set)
+        {
+            CheckBox box = Toggle(name, value);
+            var row = (StackPanel)Row(card, name, explain, box);
+            RoutedEventHandler changed = delegate
+            {
+                set(box.IsChecked == true);
+                owner.Notifier.Apply();
+                owner.SaveSoon();
+            };
+            box.Checked += changed;
+            box.Unchecked += changed;
+            return row;
         }
 
         void ShowHotkey()

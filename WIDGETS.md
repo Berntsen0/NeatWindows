@@ -48,7 +48,7 @@ New widgets are always shown. Change it in the widget's right-click menu under *
 | Photo frame | Pictures of a folder you choose, not of its subfolders. Click for the next | Folder, seconds, fit, shuffle |
 | Media controls | Previous, play or pause, next, volume | Volume slider |
 | Spotify | The song Spotify plays, its cover, previous, play or pause, next. Click the bar to jump, the cover to open Spotify | Small or large cover, progress bar |
-| Discord | Unread messages and calls, only from the people you name. Click one to open Discord and take it off the widget | People, message text |
+| Discord | Unread messages and calls, only from the people you name. Click one to open Discord and take it off the widget | Application ID, people, message text |
 | Script | Runs a script of yours and shows what it writes | Script, title, how often, text size, even-width letters |
 | Text file | Shows a text file and follows its changes | File, start or end, lines, text size, even-width letters |
 
@@ -83,7 +83,14 @@ The weather widget and the quick panel send the city name to open-meteo.com, eve
 
 The Spotify widget asks Windows what Spotify is playing. It needs no sign-in and sends nothing. It reads the Spotify app, not Spotify in a web browser, and needs Windows 10 version 1809 or later.
 
-The Discord widget reads the notifications Discord gives Windows. It needs no sign-in and sends nothing. So it only knows what Discord notifies: turn on desktop notifications in Discord and leave Discord's notifications on in Windows (Settings, System, Notifications), and expect nothing from muted chats, during Do Not Disturb, or for the chat you have open. Name people as their notifications show them, which is the display name or your nickname for them, not the username. Clearing Windows' notifications empties the widget. Calls are recognised by the words of the notification and have not been tried with a real call.
+The Discord widget talks to the Discord app on this PC, so it also works with Do Not Disturb on and with notifications off. Set it up once:
+
+1. At https://discord.com/developers/applications, make a **New Application**. Under **OAuth2**, add the redirect `http://localhost`, turn on **Public Client** and save.
+2. Put its **Application ID** in the widget's settings.
+3. In Discord, right-click a message in a person's DM and choose **Copy Message Link**. Write `Name = link` under **People**, with commas between several.
+4. Click **Sign in** on the widget and approve in Discord.
+
+It counts what arrives while NeatWindows runs: Discord does not say what was already unread, or what you read in Discord. A count goes away when you click the row, reply, or join the call. Discord allows up to 10 channels for an application like this. The sign-in is saved encrypted in `%LOCALAPPDATA%\NeatWindows\discord.token`; delete that file to sign out. Messages are not saved.
 
 ## Good to know
 

@@ -1591,13 +1591,12 @@ namespace NeatWindows
         public override void Close() { closed = true; }
     }
 
-    // Messages and calls from the chosen people, as Discord's notifications tell of them.
+    // Unread messages and calls from the chosen direct messages, as the Discord app tells of them.
     class DiscordView : WidgetView
     {
         readonly StackPanel list = new StackPanel();
         readonly Grid all = new Grid();
         string drawn;
-        bool closed;
 
         public override FrameworkElement Build()
         {
@@ -1609,45 +1608,62 @@ namespace NeatWindows
         {
             // The pictures in the settings show made-up people.
             if (C.Preview)
-                Draw(new[] { new DiscordPerson { Name = "Alex", Calling = true }, new DiscordPerson { Name = "Sam", Unread = 2, Text = "Are you there?" } }.ToList(), null);
-            else if (Discord.Names(W.Get("people")).Length == 0)
-                Draw(null, "Choose the people in this widget's settings.");
-            else Discord.Get(data =>
             {
-                if (closed || data == null) return;
-                if (data.Off && data.Notes.Count == 0) Draw(null, "Discord's notifications are off. Turn them on in Windows Settings, under System, Notifications.");
-                else if (!data.Allowed) Draw(null, "Allow apps to read notifications in Windows Settings, under Privacy, Notifications.");
-                else Draw(Discord.Sort(data.Notes, Discord.Names(W.Get("people")), Read, DateTime.UtcNow), null);
-            });
+                Draw(new[] { new DiscordPerson { Name = "Alex", Calling = true }, new DiscordPerson { Name = "Sam", Unread = 2, Text = "Are you there?" } }.ToList(), null);
+                return;
+            }
+            string app = W.Get("app").Trim();
+            var chosen = Discord.Chosen(W.Get("people"));
+            if (app.Length == 0 || !app.All(char.IsDigit)) Draw(null, "Enter your Discord application ID in this widget's settings.");
+            else if (chosen.Count == 0) Draw(null, "Add direct message links in this widget's settings.");
+            else
+            {
+                Discord.Listen(app, chosen.Select(c => c.Key));
+                DiscordState state = Discord.State;
+                if (state == DiscordState.NeedsSignIn) Draw(null, "Allow this widget in Discord.", "Sign in");
+                else if (state == DiscordState.SigningIn) Draw(null, "Approve the request in Discord.");
+                else if (state == DiscordState.NoDiscord) Draw(null, "Discord is not running.");
+                else if (state == DiscordState.Failed) Draw(null, "Could not connect: " + Discord.Failure);
+                else if (state == DiscordState.Connecting) Draw(null, "Connecting to Discord.");
+                else Draw(Discord.Waiting(chosen), null);
+            }
         }
 
-        DateTime Read(string name)
-        {
-            long ticks;
-            return long.TryParse(W.Get("read:" + name.ToLowerInvariant()), out ticks) && ticks >= 0 && ticks <= DateTime.MaxValue.Ticks
-                ? new DateTime(ticks, DateTimeKind.Utc) : DateTime.MinValue;
-        }
-
-        void Draw(List<DiscordPerson> people, string hint)
+        void Draw(List<DiscordPerson> people, string hint, string button = null)
         {
             if (people != null && people.Count == 0) hint = "Nothing new.";
             bool words = W.Flag("text", true);
             // Built again only when something changed, so that a click is not lost.
-            string now = hint ?? string.Join("\n", people.Select(p => p.Name + "|" + p.Unread + "|" + p.Calling + "|" + p.Last.Ticks).ToArray());
+            string now = hint ?? string.Join("\n", people.Select(p => p.Channel + "|" + p.Name + "|" + p.Unread + "|" + p.Calling + "|" + p.Text + "|" + p.Problem).ToArray());
             if (now == drawn) return;
             drawn = now;
             list.Children.Clear();
             all.Children.RemoveRange(1, all.Children.Count - 1);
-            if (hint != null)
+            if (hint == null)
             {
-                all.Children.Add(Hint(hint));
+                foreach (DiscordPerson p in people) list.Children.Add(Row(p, words));
                 return;
             }
-            foreach (DiscordPerson p in people) list.Children.Add(Row(p, words));
+            var middle = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            middle.Children.Add(Hint(hint));
+            if (button != null)
+            {
+                Button b = Push(button, button, () => { if (!C.Preview) Discord.SignIn(); });
+                b.HorizontalAlignment = HorizontalAlignment.Center;
+                b.Margin = new Thickness(0, 8, 0, 0);
+                middle.Children.Add(b);
+            }
+            all.Children.Add(middle);
         }
 
-        Button Row(DiscordPerson p, bool words)
+        UIElement Row(DiscordPerson p, bool words)
         {
+            if (p.Problem != null)
+            {
+                TextBlock wrong = Faint(p.Problem);
+                wrong.TextWrapping = TextWrapping.Wrap;
+                return wrong;
+            }
             var row = new DockPanel { Width = list.ActualWidth > 40 ? list.ActualWidth - 16 : W.width > 0 ? W.width - 40 : 220 };
             var mark = p.Calling ? Symbol('\uE717', 16) : Words(p.Unread > 99 ? "99+" : p.Unread.ToString(), 12);
             mark.FontWeight = FontWeights.Bold;
@@ -1658,7 +1674,7 @@ namespace NeatWindows
             row.Children.Add(mark);
 
             var lines = new StackPanel();
-            TextBlock name = Words(p.Where.Length > 0 ? p.Name + "  \u00B7  " + p.Where : p.Name, 13);
+            TextBlock name = Words(p.Name, 13);
             name.FontWeight = FontWeights.SemiBold;
             lines.Children.Add(name);
             string under = p.Calling ? "is calling" : words ? p.Text.Replace('\r', ' ').Replace('\n', ' ') : "";
@@ -1667,22 +1683,18 @@ namespace NeatWindows
 
             Button b = Push(p.Name + (p.Calling ? " is calling" : ", " + p.Unread + " unread"), row, () => Open(p));
             b.Margin = new Thickness(0, 0, 0, 4);
-            b.ToolTip = "Open Discord and take this off the widget";
+            b.ToolTip = "Open in Discord";
             return b;
         }
 
         void Open(DiscordPerson p)
         {
             if (C.Preview) return;
-            W.Set("read:" + p.Name.ToLowerInvariant(), p.Last.Ticks.ToString(CultureInfo.InvariantCulture));
-            C.Save();
-            drawn = null;
+            Discord.Seen(p.Channel);
             Tick(DateTime.Now);
-            try { Process.Start(new ProcessStartInfo("discord:") { UseShellExecute = true }); }
+            try { Process.Start(new ProcessStartInfo("discord://-/channels/@me/" + p.Channel) { UseShellExecute = true }); }
             catch (System.ComponentModel.Win32Exception) { C.Owner.Tell("Discord could not be opened. Is it installed?"); }
         }
-
-        public override void Close() { closed = true; }
     }
 
     // ---- Files ------------------------------------------------------------------------

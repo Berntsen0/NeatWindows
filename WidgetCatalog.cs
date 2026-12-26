@@ -268,7 +268,8 @@ namespace NeatWindows
                 NewView = () => new DiscordView(),
                 Settings = new[]
                 {
-                    WidgetSetting.Field(Setting.Text, "people", "People", "Names as Discord's notifications show them, with commas between."),
+                    WidgetSetting.Field(Setting.Text, "app", "Application ID", "Of your own application in the Discord Developer Portal."),
+                    WidgetSetting.Field(Setting.Text, "people", "People", "Name = link to the direct message, with commas between."),
                     WidgetSetting.Toggle("text", "Message text", "Show the latest message, not only the number.", true)
                 }
             },
