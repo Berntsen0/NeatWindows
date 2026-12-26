@@ -179,7 +179,8 @@ namespace NeatWindows
             if (!Version.TryParse(((string)all["tag_name"]).TrimStart('v'), out v) || v.Build < 0) return null;
             var links = ((object[])all["assets"]).Cast<Dictionary<string, object>>()
                 .ToDictionary(a => (string)a["name"], a => (string)a["browser_download_url"]);
-            string name = "NeatWindows-Setup-Windows" + Platform.Windows + ".exe", setup, signature;
+            // For the Windows that runs now, not the one this was built for: the PC may have gone from 10 to 11 since.
+            string name = "NeatWindows-Setup-Windows" + WindowsVersion.Running + ".exe", setup, signature;
             if (!links.TryGetValue(name, out setup) || !links.TryGetValue(name + ".sig", out signature)) return null;
             return new Release { Version = new Version(v.Major, v.Minor, v.Build), Setup = setup, Signature = signature };
         }

@@ -26,13 +26,18 @@ Some of what NeatWindows does is also what harmful programs do, so here is what,
 | --- | --- | --- |
 | Hides files on your desktop (the ordinary "Hidden" setting) | So that icons in a folder leave the desktop. They are not moved. **Settings > About > Restore all desktop icons** shows them again | [DesktopFiles.cs](DesktopFiles.cs) |
 | Listens to the mouse | Right-click and double-click on the empty desktop | [Desktop.cs](Desktop.cs) |
-| Checks whether the hotkey is held | To show the folders | [NeatWindows.cs](NeatWindows.cs) |
+| Checks many times a second whether the hotkey is held, and whether another key is held with it | To show the folders, but not when the keys are part of another shortcut | [NeatWindows.cs](NeatWindows.cs) |
 | Listens to the keyboard, only while its own Start menu or the keyboard layout lock is on | The Windows key opens the menu; Win+Space is blocked by the lock | [StartKeys.cs](StartKeys.cs), [KeyboardLock.cs](KeyboardLock.cs) |
 | Windows 11: loads a small DLL into Explorer, only while a clear or blurred taskbar is chosen | The taskbar is drawn inside Explorer, and there is no way to change it from outside | [win11/explorer](win11/explorer), [ExplorerTaskbar.cs](win11/ExplorerTaskbar.cs) |
+| Uses a little memory inside Explorer, on Windows 10 too | To ask Explorer whether there is an icon under the mouse. No code of ours runs there for this | [Desktop.cs](Desktop.cs) |
+| Takes a picture of the screen when it shows a blurred or glass background | To draw the blur. They stay in memory and are not saved or sent | [FolderView.cs](FolderView.cs), [Glass.cs](Glass.cs) |
+| Reads Codex's session logs, and is told by Claude Code's hooks if you add them, only while the dots are on | To show when they finish or wait for you | [AgentSignals.cs](AgentSignals.cs) |
 | Reads other programs' notifications and turns off their banners, only while the dots are on | To show dots instead. The banners come back when it exits | [WindowsNotes.cs](WindowsNotes.cs) |
 | Runs scripts that you put in a script widget | You choose the script, and it runs with your rights | [WidgetViews.cs](WidgetViews.cs) |
 
-What you type is not stored or sent. NeatWindows uses the internet for this only:
+Keys you press in other programs are not recorded. Your settings, the names of the files in your folders, and what you write in notes and lists are kept unencrypted in `config.json` beside the program, with copies in `backups`. None of it is sent.
+
+NeatWindows uses the internet for this only:
 
 - GitHub (`api.github.com`), once a day, to look for a new version. When you say so, it is downloaded from GitHub too. You can turn that off.
 - `open-meteo.com`, for the weather, if you fill in a city.

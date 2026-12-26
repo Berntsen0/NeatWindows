@@ -69,13 +69,8 @@ $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
 $shell = New-Object -ComObject Shell.Application; $minimized = $false
 try {
   Show-Icons
-  # Until it has started: dragging before that drops the icon on the desktop. A second start waits for the first
-  # one to answer, but only once the first one holds its mutex (Program.IdFor); before that it would take its place.
-  $start = [Diagnostics.Stopwatch]::StartNew()
-  $md5 = [Security.Cryptography.MD5]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($cfg.ToLowerInvariant()))
-  $id = "NeatWindows.$((Get-Process -Id $PID).SessionId).$([BitConverter]::ToString($md5).Replace('-', ''))"
-  $m = $null; WaitFor { [Threading.Mutex]::TryOpenExisting($id, [ref]$m) } | Out-Null
-  if (-not $m) { throw 'the program did not start' }; $m.Dispose()
+  # Until it has started: dragging before that drops the icon on the desktop. A second start waits for its answer.
+  $start = [Diagnostics.Stopwatch]::StartNew(); Wait-Started $cfg
   Start-Process $exe -ArgumentList "`"$cfg`" --folder none" -Wait
   "ready after $($start.ElapsedMilliseconds) ms"; Start-Sleep -Milliseconds 500
   WaitFor { Find $dummy } | Out-Null

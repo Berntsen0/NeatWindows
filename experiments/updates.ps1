@@ -15,9 +15,11 @@ if ($prepare) {
     [IO.File]::WriteAllText("$copy\NeatWindows.cs", $main)
     & "$repo\release.ps1" -to "$files\now"
     & "$repo\release.ps1" -to "$files\next" -source $copy
+    foreach ($w in 10, 11) { & powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\build.ps1" -windows $w -out "$files\built-for-$w.exe"; if ($LASTEXITCODE) { throw 'the build failed' } }
     Remove-Item $copy -Recurse -Force
     return
 }
+. "$PSScriptRoot\desktop.ps1"
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NeatWindows'
 if (Test-Path $key) { 'SKIPPED: NeatWindows is installed here'; exit 2 }
 if (Get-Process NeatWindows -ErrorAction Ignore) { 'SKIPPED: close the running NeatWindows first'; exit 2 }
@@ -60,11 +62,13 @@ function Says { try { @(Texts | Where-Object { $_ -match 'version|updated|GitHub
 function Named($n) { (Page).FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition $A::NameProperty, $n)) }
 function Press($n) { if (-not (WaitFor { (Named $n).Current.IsEnabled })) { throw "no button '$n'; the page says: $(Says)" }; (Named $n).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
 function About {
+    Wait-Started $cfg   # also after an update, which starts it
     Start-Process $exe '--settings' -Wait
     if (-not (WaitFor { Page })) { throw 'the settings did not open' }
     (Named 'About').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
 }
 function Setup($arguments) { $p = Start-Process "$files\now\$name" $arguments -PassThru; if (-not $p.WaitForExit(40000)) { throw 'the installer did not end' }; $p.ExitCode }
+function Start-Installed { Start-Process $exe -WorkingDirectory $to; Wait-Started $cfg; WaitFor { Running } | Out-Null }
 function Stop-Installed { if (Running) { Start-Process $exe '--exit' -Wait; WaitFor { -not (Running) } | Out-Null } }
 # A text in the windows of the dots, and a real click on it.
 function Dots($like) {
@@ -82,7 +86,7 @@ try {
     [IO.File]::WriteAllText($cfg, '{"hotkey":["F24"],"holdMs":120,"visibleSeconds":1,"realIcons":false,"doubleClick":false,"updates":false,"taskbar":{"style":"normal","start":"normal"},"notifications":{"on":false},"folders":[{"name":"zz NW keep","x":600,"y":500,"apps":["C:\\Windows\\System32\\notepad.exe"]}]}')
     $code = Setup "--quiet --no-autostart --to `"$to`""
     Check "version $now installs" { $code -eq 0 -and (Get-ItemProperty $key).DisplayVersion -eq $now }
-    Stop-Installed; Start-Process $exe -WorkingDirectory $to; WaitFor { Running } | Out-Null; Start-Sleep 5
+    Stop-Installed; Start-Installed; Start-Sleep 5
     Check 'turned off, it does not look by itself' { -not (Asked) }
     About; Press 'Check for updates'
     Check 'no release yet: says so' { (Says) -match 'no version to download yet' }
@@ -96,14 +100,14 @@ try {
     $bytes = [IO.File]::ReadAllBytes("$files\next\$name"); $bytes[$bytes.Length - 5000] = $bytes[$bytes.Length - 5000] -bxor 1; [IO.File]::WriteAllBytes("$files\changed.exe", $bytes)
     Release '99.0.0' "$files\changed.exe" "$files\next\$name.sig"; Press 'Update now'
     Check 'one changed byte is refused' { (Says) -match 'not signed' -and (Unharmed) }
-    Release '99.0.1' "$files\now\$name" "$files\now\$name.sig"; Stop-Installed; Start-Process $exe -WorkingDirectory $to; WaitFor { Running } | Out-Null; $id = (Running).Id
+    Release '99.0.1' "$files\now\$name" "$files\now\$name.sig"; Stop-Installed; Start-Installed; $id = (Running).Id
     About; Press 'Check for updates'; Press 'Update now'
     Check 'an old installer passed off as new is refused' { (Says) -match 'another version' -and (Unharmed) }
 
     # By itself, once it is allowed to.
     Release '99.0.0' "$files\next\$name" "$files\next\$name.sig"; Stop-Installed; Remove-Item "$serve\asked.log" -ErrorAction Ignore
     [IO.File]::WriteAllText($cfg, [IO.File]::ReadAllText($cfg).Replace('"updates": false', '"updates": true'))
-    Start-Process $exe -WorkingDirectory $to; WaitFor { Running } | Out-Null
+    Start-Installed
     Check 'turned on, it looks by itself' { Asked }
     About; Check 'and finds the new version' { (Says) -match 'Version 99.0.0 is available' }
 
@@ -121,12 +125,17 @@ try {
     Start-Sleep 2; $c = Get-Content $cfg -Raw | ConvertFrom-Json
     Check 'the settings are kept' { $c.holdMs -eq 120 -and $c.updates -and $c.folders[0].name -eq 'zz NW keep' }
     Check 'starting with Windows is as it was' { (Get-ItemProperty $run).NeatWindows -eq $runBefore }
+    # A PC that went from Windows 10 to 11 still has the other build: it must get the one for the Windows it has now.
+    $right = (Get-FileHash $exe).Hash; $other = if ($windows -eq 11) { 10 } else { 11 }
+    Stop-Installed; Start-Sleep 1; Copy-Item "$files\built-for-$other.exe" $exe -Force; Start-Installed
+    About; Press 'Update now'
+    Check "a build for Windows $other updates to the one for Windows $windows" { (Running) -and (Get-FileHash $exe).Hash -eq $right } 40
     About; Press 'Check for updates'; Check 'and now it is the newest' { (Says) -match 'You have the newest version' }
 
     # Its own message, in the list behind the grey dot: a click opens the settings, not some window of the program.
     Stop-Installed; $c = Get-Content $cfg -Raw | ConvertFrom-Json; $n = $c.notifications
     $n.on = $n.others = $true; $n.claude = $n.codex = $n.hideBanners = $n.sound = $false
-    [IO.File]::WriteAllText($cfg, ($c | ConvertTo-Json -Depth 9)); Start-Process $exe -WorkingDirectory $to; WaitFor { Running } | Out-Null; Start-Sleep 5
+    [IO.File]::WriteAllText($cfg, ($c | ConvertTo-Json -Depth 9)); Start-Installed; Start-Sleep 5
     Start-Process $exe '--updated' -Wait
     if (WaitFor { Dots '^\d+$' } 15) {
         Click-At (Dots '^\d+$'); $entry = WaitFor { Dots 'is updated to version' }

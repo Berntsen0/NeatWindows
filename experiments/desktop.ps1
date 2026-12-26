@@ -92,6 +92,16 @@ function Find-InPanel($name, $id) {
 function Get-App($name) { $r = Find-InPanel $name; if (-not $r) { throw "'$name' is not in the panel" }; @([int]($r.X + $r.Width / 2), [int]($r.Y - 26)) }
 function Get-Control($id) { $r = Find-InPanel $null $id; if (-not $r) { throw "no control '$id'" }; @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
 
+# Waits until a copy that was just started holds its mutex (Program.IdFor). Before that a second start, such as
+# one with --settings, can take its place, and then waiting for that one never ends.
+function Wait-Started($config) {
+  $md5 = [Security.Cryptography.MD5]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($config.ToLowerInvariant()))
+  $name = "NeatWindows.$((Get-Process -Id $PID).SessionId).$([BitConverter]::ToString($md5).Replace('-', ''))"
+  $t = [Diagnostics.Stopwatch]::StartNew(); $m = $null
+  while (-not [Threading.Mutex]::TryOpenExisting($name, [ref]$m)) { if ($t.Elapsed.TotalSeconds -gt 30) { throw 'the program did not start' }; Start-Sleep -Milliseconds 100 }
+  $m.Dispose()
+}
+
 # Ends the test copy the normal way: a killed one leaves its tray icon behind until the mouse passes over it.
 function Stop-App($p) {
   if (-not $p -or $p.HasExited) { return }

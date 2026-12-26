@@ -98,11 +98,13 @@ try {
   To @(400, 700); Gone
   Check 'focus goes to the desktop when folders hide' { Test-DesktopFront }
 
+  $one = Wall; Start-Sleep -Milliseconds 700; $two = Wall; $moves = @(0..($one.Count - 1) | Where-Object { $one[$_] -ne $two[$_] }).Count -gt 5
   Key 0x87; Click $free $app.Id; Click $free $app.Id
   Check 'double-click opens the folder' { [bool](Get-Panel) }; Start-Sleep -Milliseconds 600
   $r = Get-PanelRect; $y = [int](($r.T + $r.B) / 2)
   Check 'the opened folder is beneath the window' { $r.L -lt 1100 -and $r.R -gt 1200 -and [In]::At(1000, $y) -eq $other.Id -and [In]::At($r.R - 30, $y) -eq $app.Id }
-  if (Get-Process lightpaper -ErrorAction SilentlyContinue) {
+  if (-not $moves) { 'note  the wallpaper stood still before (Lightpaper pauses when the PC is busy), so whether it keeps moving was not tested' }
+  else {
     $one = Wall; Start-Sleep -Milliseconds 700; $two = Wall
     Check 'the wallpaper keeps moving around it' { @(0..($one.Count - 1) | Where-Object { $one[$_] -ne $two[$_] }).Count -gt 5 }
   }
