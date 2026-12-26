@@ -1473,6 +1473,7 @@ namespace NeatWindows
                     return;
                 }
                 Listen(id, controller, app);
+                if (WindowsVersion.Mismatch != null) controller.Tell(WindowsVersion.Mismatch);   // it still runs
                 if (message.Length > 0) app.Dispatcher.BeginInvoke(new Action(() => controller.Handle(message)));
                 app.Run();
                 controller.Dispose();
