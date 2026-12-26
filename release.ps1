@@ -44,11 +44,13 @@ $repo = 'Berntsen0/NeatWindows'
 if ($publish) {
     # Everything that can go wrong is checked before anything is built or sent.
     if (-not $notes) { throw 'Say what is new with -notes' }
-    if (git -C $source status --porcelain) { throw 'There are changes that are not committed' }
-    git -C $source fetch -q
-    if ((git -C $source rev-parse HEAD) -ne (git -C $source rev-parse origin/main)) { throw 'This is not what is on GitHub: push first' }
-    if ((gh repo view $repo --json visibility --jq .visibility) -ne 'PUBLIC') { throw 'The repository is private, so nobody could download it' }
-    if (git -C $source ls-remote --tags origin "refs/tags/$tag") { throw "$tag exists already: raise the version in NeatWindows.cs" }
+    # A command that fails says nothing on its output, which would look like a good answer: hence Ask.
+    function Ask($what, $command) { $answer = & $command; if ($LASTEXITCODE) { throw "$what did not work, so nothing is published. Try again later" }; $answer }
+    if (Ask 'git status' { git -C $source status --porcelain }) { throw 'There are changes that are not committed' }
+    Ask 'Asking GitHub for the newest code' { git -C $source fetch -q origin }
+    if ((Ask 'git rev-parse' { git -C $source rev-parse HEAD }) -ne (Ask 'git rev-parse' { git -C $source rev-parse origin/main })) { throw 'This is not what is on GitHub: push first' }
+    if ((Ask 'Asking GitHub about the repository' { gh repo view $repo --json visibility --jq .visibility }) -ne 'PUBLIC') { throw 'The repository is private, so nobody could download it' }
+    if (Ask 'Asking GitHub for the tags' { git -C $source ls-remote --tags origin "refs/tags/$tag" }) { throw "$tag exists already: raise the version in NeatWindows.cs" }
 }
 
 $rsa = New-Rsa (Read-Key)
