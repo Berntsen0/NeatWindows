@@ -4,7 +4,6 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
@@ -24,8 +23,6 @@ namespace NeatWindows
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
         [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
-        [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int max);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 
         static readonly IntPtr Ours = new IntPtr(0x4E58);   // marks the keys we send ourselves
@@ -132,7 +129,7 @@ namespace NeatWindows
                 {
                     lone = false;   // Win+click is not a tap
                     IntPtr under = WindowFromPoint(info.at);
-                    if (message == down && IsStartButton(under))
+                    if (message == down && Platform.IsStartButton(under, info.at.x, info.at.y))
                     {
                         buttonDown = true;
                         // Without input of our own Windows may not let the menu take the keyboard.
@@ -148,18 +145,5 @@ namespace NeatWindows
             return CallNextHookEx(mouse, code, w, l);
         }
 
-        static bool IsStartButton(IntPtr h)
-        {
-            if (ClassOf(h) != "Start") return false;
-            string parent = ClassOf(GetParent(h));
-            return parent == "Shell_TrayWnd" || parent == "Shell_SecondaryTrayWnd";
-        }
-
-        static string ClassOf(IntPtr h)
-        {
-            var name = new StringBuilder(64);
-            GetClassName(h, name, 64);
-            return name.ToString();
-        }
     }
 }

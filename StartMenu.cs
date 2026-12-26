@@ -253,7 +253,9 @@ namespace NeatWindows
             }
             var area = new Rect(work.X / scale, work.Y / scale, work.Width / scale, work.Height / scale);
             double height = Math.Min(MenuHeight, area.Height - 2 * gap);
-            return new Rect(area.Left + gap, atTop ? area.Top + gap : area.Bottom - height - gap, MenuWidth, height);
+            double left = area.Left + gap;
+            if (Platform.StartInMiddle) left = area.Left + Math.Max(gap, (area.Width - MenuWidth) / 2);
+            return new Rect(left, atTop ? area.Top + gap : area.Bottom - height - gap, MenuWidth, height);
         }
 
         // The part of this monitor's taskbar that is on screen now.

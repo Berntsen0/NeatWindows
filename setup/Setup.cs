@@ -1,4 +1,4 @@
-// NeatWindows-Setup.exe: carries the program inside it, unpacks it and runs its installer.
+// NeatWindows-Setup-Windows10.exe and -Windows11.exe: each carries the program inside it, unpacks it and runs its installer.
 // Built by build-setup.ps1. The arguments are those of --install (see Install.cs).
 using System;
 using System.Diagnostics;

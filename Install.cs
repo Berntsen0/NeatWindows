@@ -1,5 +1,5 @@
 // Installing for one user, without administrator rights, and uninstalling again.
-// NeatWindows-Setup.exe (setup\Setup.cs) unpacks the program and runs it with --install. Windows'
+// NeatWindows-Setup-Windows10.exe or -Windows11.exe (setup\Setup.cs) unpacks the program and runs it with --install. Windows'
 // list of apps runs the installed program with --uninstall.
 //
 //   --install   [--to folder] [--quiet] [--no-start] [--no-autostart]
@@ -75,6 +75,8 @@ namespace NeatWindows
 
         static int Install(string[] args)
         {
+            // Only installing is refused. Restoring and uninstalling must always work: they give files back.
+            if (WindowsVersion.Mismatch != null) throw new InvalidOperationException(WindowsVersion.Mismatch);
             int to = Array.IndexOf(args, "--to");
             string installed = InstalledFolder();
             string folder = Path.GetFullPath(to >= 0 && to + 1 < args.Length ? args[to + 1] : installed ?? DefaultFolder).TrimEnd('\\');

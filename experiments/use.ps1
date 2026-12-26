@@ -85,7 +85,7 @@ $a = "$desk\zz NW a.lnk"; $b = "$desk\zz NW b.lnk"
 $sh = New-Object -ComObject WScript.Shell
 foreach ($p in $a, $b) { $l = $sh.CreateShortcut($p); $l.TargetPath = "$env:WINDIR\System32\charmap.exe"; $l.Save() }
 $sys = "$env:WINDIR\System32"
-$apps = 'notepad','calc','mspaint','charmap','cmd','Taskmgr','control','magnify' | ForEach-Object { "$sys\$_.exe" }
+$apps = 'notepad','calc','resmon','charmap','cmd','Taskmgr','control','magnify' | ForEach-Object { "$sys\$_.exe" }
 [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; realIcons=$false; folders=@(@{ name='zz NW box'; x=700; y=500; apps=$apps }) } | ConvertTo-Json -Depth 5))
 $doc = "$desk\zz NW doc.txt"; $outside = "$work\outside.txt"; 'x' | Set-Content $doc; 'x' | Set-Content $outside
 $tile = @(746, 542)   # middle of the folder icon at 700,500
@@ -115,17 +115,17 @@ try {
 
   # Selecting and sorting by hand
   Click (Get-App 'Notepad'); Start-Sleep -Milliseconds 700; Check 'one click on an app does not launch it' { IsOpen }
-  Drag (Get-App 'Notepad') (Get-App 'Paint'); Start-Sleep -Milliseconds 400
-  Check 'dragging sorts' { ((Apps)[0..3] -join ',') -eq 'calc,mspaint,notepad,charmap' }
-  Click (Get-App 'Windows Calculator'); Key 0x11; Click (Get-App 'Paint'); Key 0x11 $true
+  Drag (Get-App 'Notepad') (Get-App 'Resource Monitor'); Start-Sleep -Milliseconds 400
+  Check 'dragging sorts' { ((Apps)[0..3] -join ',') -eq 'calc,resmon,notepad,charmap' }
+  Click (Get-App 'Windows Calculator'); Key 0x11; Click (Get-App 'Resource Monitor'); Key 0x11 $true
   Drag (Get-App 'Windows Calculator') (Get-App 'Character Map'); Start-Sleep -Milliseconds 400
-  Check 'two selected apps move together' { $n = Apps; [array]::IndexOf($n, 'mspaint') -eq [array]::IndexOf($n, 'calc') + 1 -and $n[0] -eq 'notepad' }
+  Check 'two selected apps move together' { $n = Apps; [array]::IndexOf($n, 'resmon') -eq [array]::IndexOf($n, 'calc') + 1 -and $n[0] -eq 'notepad' }
   $r = Get-PanelRect; $from = @(($r.L + 30), ($r.T + 70)); $to = @(($r.L + 250), ($r.T + 120))
 
   # Search
   SendText 'char'; Start-Sleep -Milliseconds 300; Shot 'search'
-  Check 'typing searches' { (Find-InPanel 'Character Map') -and -not (Find-InPanel 'Paint') }
-  SendText '{ESC}'; Check 'Esc ends the search first' { (IsOpen) -and (Find-InPanel 'Paint') }
+  Check 'typing searches' { (Find-InPanel 'Character Map') -and -not (Find-InPanel 'Resource Monitor') }
+  SendText '{ESC}'; Check 'Esc ends the search first' { (IsOpen) -and (Find-InPanel 'Resource Monitor') }
 
   # View and sorting
   Click (Get-Control 'view'); Start-Sleep -Milliseconds 300; Shot 'list'

@@ -11,6 +11,11 @@ public static class Keys2 {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [StructLayout(LayoutKind.Sequential)] struct RC { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RC r);
+  // The middle of the Start button: on the left on Windows 10, mostly in the middle on Windows 11.
+  public static int StartX() { RC r; GetWindowRect(FindWindowEx(FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null), IntPtr.Zero, "Start", null), out r); return (r.L + r.R) / 2; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   public static string Front() { var s = new StringBuilder(100); GetWindowText(GetForegroundWindow(), s, 100); return s.ToString(); }
   public static void Down(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); }
@@ -30,7 +35,7 @@ function Wait($ms = 900) { Start-Sleep -Milliseconds $ms }
 function Check($what, $open) {
   if (([Keys2]::Front() -eq 'NeatWindows Start menu') -eq $open) { "ok    $what" } else { "FAIL  $what; in front: $([Keys2]::Front())"; $script:failed++ }
 }
-function Shot($name) { $b = New-Object Drawing.Bitmap 700, 800; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $screen.Height - 800, 0, 0, $b.Size); $b.Save("$work\$name.png"); $g.Dispose(); $b.Dispose() }
+function Shot($name) { $b = New-Object Drawing.Bitmap $screen.Width, 800; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $screen.Height - 800, 0, 0, $b.Size); $b.Save("$work\$name.png"); $g.Dispose(); $b.Dispose() }
 $env:NEATWINDOWS_TEST_START = '1'
 Show-Desktop
 try {
@@ -39,15 +44,15 @@ try {
     [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); folders=@(); taskbar=@{ start=$style } } | ConvertTo-Json -Depth 5))
     $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
     try {
-      Wait 2000
-      [Keys2]::Tap(0x5B); Wait 1500; Check "$style`: the Windows key opens it" $true; Shot $style
+      Wait 5000
+      [Keys2]::Tap(0x5B); Wait 4000; Check "$style`: the Windows key opens it" $true; Shot $style
       if ([Keys2]::Front() -ne 'NeatWindows Start menu') { throw 'the menu does not have the keyboard: typing would go to another window' }
       foreach ($c in 'G', 'I', 'T') { [Keys2]::Tap([byte][char]$c); Wait 100 }; Wait; Shot "$style-search"
       [Keys2]::Tap(0x1B); Wait 300; Check "$style`: Esc first clears the search" $true
       [Keys2]::Tap(0x1B); Wait; Check "$style`: Esc again closes it" $false
-      [Keys2]::SetCursorPos(24, $screen.Height - 1) | Out-Null; Wait 1200   # a hidden taskbar comes up
-      [Keys2]::Click(24, $screen.Height - 20); Wait 1200; Check "$style`: the Start button opens it" $true
-      [Keys2]::Click(24, $screen.Height - 20); Wait; Check "$style`: and closes it" $false
+      [Keys2]::SetCursorPos([Keys2]::StartX(), $screen.Height - 1) | Out-Null; Wait 1200   # a hidden taskbar comes up
+      [Keys2]::Click([Keys2]::StartX(), $screen.Height - 20); Wait 1200; Check "$style`: the Start button opens it" $true
+      [Keys2]::Click([Keys2]::StartX(), $screen.Height - 20); Wait; Check "$style`: and closes it" $false
       [Keys2]::Down(0x5B); [Keys2]::Tap(0x52); [Keys2]::Up(0x5B); Wait; Check "$style`: Win+R is left to Windows" $false; [Keys2]::Tap(0x1B); Wait
       [Keys2]::Tap(0x5B); Wait; [Keys2]::Tap(0x5B); Wait; Check "$style`: a second tap closes it" $false
     } finally { Stop-App $app; $app.WaitForExit(3000) | Out-Null }

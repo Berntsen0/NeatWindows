@@ -36,7 +36,7 @@ namespace NeatWindows
             var cls = new StringBuilder(64);
             GetClassName(h, cls, 64);
             string c = cls.ToString();
-            if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "NotifyIconOverflowWindow") return;
+            if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || Platform.IsTrayOverflow(c)) return;
             if (Application.Current.Windows.OfType<QuickPanel>().Any()) return;
             lastWindow = h;
         }
