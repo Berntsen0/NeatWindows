@@ -47,6 +47,14 @@ function Look($name) {
   $i.Dispose(); ,$p
 }
 function Far($a, $b) { $d = 0; for ($i = 0; $i -lt $a.Count; $i++) { foreach ($k in 0..2) { $d += [Math]::Abs($a[$i][$k] - $b[$i][$k]) } }; $d / $a.Count }
+# How sharp the saved picture is where the taskbar is empty: the steps from pixel to pixel, along three lines.
+# On Windows 11 the buttons are in the middle, on Windows 10 at the left.
+function Sharp($name) {
+  $i = New-Object Drawing.Bitmap "$work\$name.png"; $sum = 0
+  foreach ($y in 0.25, 0.5, 0.75) { foreach ($part in @(0.23, 0.3), @(0.68, 0.8)) { $row = [int]($i.Height * $y); $was = $null
+    for ($x = [int]($i.Width * $part[0]); $x -lt $i.Width * $part[1]; $x++) { $c = $i.GetPixel($x, $row); $v = $c.R + $c.G + $c.B; if ($null -ne $was) { $sum += [Math]::Pow($v - $was, 2) }; $was = $v } } }
+  $i.Dispose(); [Math]::Round($sum)
+}
 # Waits until the taskbar looks as asked, and returns the last look.
 function Until($name, $test, $seconds = 20) {
   $t = [Diagnostics.Stopwatch]::StartNew()
@@ -73,9 +81,10 @@ try {
   if ($part -eq 'look') {
     # Behind a clear taskbar a moving wallpaper shows, and then two pictures of it are never the same.
     Start-Sleep 3; $moving = (Far (Look 'clear-later') $clear) -gt 2
-    if ($moving) { 'note  the wallpaper moves: look at clear.png and blur.png yourself to tell them apart' }
     Set-Style 'blur'
-    $blur = Until 'blur' { param($n) (Far $n $clear) -gt 5 }; Check 'blur differs from clear and from normal' ((Far $blur $clear) -gt 5 -and (Far $blur $normal) -gt 5) "from clear $(Far $blur $clear), from normal $(Far $blur $normal)"
+    $sharp = Sharp 'clear-later'; $blur = Until 'blur' { (Sharp 'blur') -lt $sharp / 2 } 10
+    Check 'blur is softer than clear, and not normal' ((Sharp 'blur') -lt $sharp / 2 -and (Far $blur $normal) -gt 5) "sharpness $(Sharp 'blur') against $sharp, from normal $(Far $blur $normal)"
+    "      sharpness: clear $sharp, blur $(Sharp 'blur')"
     Set-Style 'normal'
     $now = Until 'normal-again' $isNormal; Check 'normal puts it back' (& $isNormal $now) "difference $(Far $now $normal)"
     Set-Style 'clear'; $now = Until 'clear-again' $notNormal; Check 'clear works a second time' ((& $notNormal $now) -and ($moving -or (Far $now $clear) -lt 6)) "difference from the first $(Far $now $clear), from normal $(Far $now $normal)"

@@ -373,6 +373,8 @@ namespace NeatWindows
         // tell which page or message the notification was about.
         void Visit(WindowsNote n)
         {
+            // Our own message, shown here because the banners are off.
+            if (n.AppName == "NeatWindows") { owner.MessageClicked(); return; }
             IntPtr found = IntPtr.Zero;
             EnumWindows((h, l) =>
             {

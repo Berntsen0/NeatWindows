@@ -2,10 +2,11 @@
 // NeatWindows-Setup-Windows10.exe or -Windows11.exe (setup\Setup.cs) unpacks the program and runs it with --install. Windows'
 // list of apps runs the installed program with --uninstall.
 //
-//   --install   [--to folder] [--quiet] [--no-start] [--no-autostart]
+//   --install   [--to folder] [--quiet] [--no-start] [--no-autostart] [--update]
 //   --uninstall [--quiet] [--remove-settings]
 //
 // With --quiet nothing is asked, and messages go to %TEMP%\NeatWindows-setup.log.
+// --update is for Updates.cs, also that of older versions: nothing is asked, but what goes wrong is shown.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -23,7 +24,8 @@ namespace NeatWindows
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\NeatWindows";
         const string ExeName = "NeatWindows.exe", Title = "NeatWindows";
 
-        static bool quiet;
+        static bool quiet, updating;
+        static string stopped;   // the program file of the copy that was closed for the new one
 
         static string DefaultFolder
         {
@@ -42,10 +44,15 @@ namespace NeatWindows
         // Returns the exit code.
         public static int Run(string[] args)
         {
-            quiet = args.Contains("--quiet");
+            updating = args.Contains("--update");
+            quiet = updating || args.Contains("--quiet");
             try { return args[0] == "--install" ? Install(args) : Uninstall(args); }
             catch (Exception ex)
             {
+                if (updating) quiet = false;
+                // The program file is replaced in one go, so this is the old one or the new one, but whole.
+                if (stopped != null && File.Exists(stopped))
+                    Process.Start(new ProcessStartInfo(stopped) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(stopped) });
                 Say((args[0] == "--install" ? "Not installed: " : "Not uninstalled: ") + ex.Message);
                 return 1;
             }
@@ -71,6 +78,16 @@ namespace NeatWindows
                 return key == null ? null : key.GetValue("InstallLocation") as string;
         }
 
+        // Is this the installed copy?
+        public static bool IsInstalled
+        {
+            get
+            {
+                string folder = InstalledFolder();
+                return folder != null && Same(folder.TrimEnd('\\'), Path.GetDirectoryName(Self));
+            }
+        }
+
         // ---- Install -----------------------------------------------------------------------------
 
         static int Install(string[] args)
@@ -89,7 +106,8 @@ namespace NeatWindows
 
             // A copy that runs from somewhere else would fight with this one, and it may have files hidden.
             // A quiet install leaves it alone, as nobody is there to agree: then nothing is started.
-            string other = OtherCopy(exe);
+            // An update comes from the installed copy itself, so another one does not matter.
+            string other = updating ? null : OtherCopy(exe);
             bool aside = quiet && other != null;
             if (aside)
             {
@@ -113,6 +131,7 @@ namespace NeatWindows
 
             // Settings that an uninstall kept.
             bool kept = !update && File.Exists(config);
+            if (IsRunning(Program.IdFor(config))) stopped = exe;
             Stop(config);
             Directory.CreateDirectory(folder);
             if (!Same(Self, exe)) Copy(Self, exe);
@@ -127,7 +146,8 @@ namespace NeatWindows
             Register(folder, exe, icon, version);
 
             if (!aside && !args.Contains("--no-start"))
-                Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = folder });
+                Process.Start(new ProcessStartInfo(exe, updating ? "--updated" : "") { UseShellExecute = false, WorkingDirectory = folder });
+            stopped = null;
             Say((update ? "NeatWindows is updated." : "NeatWindows is installed. Its icon is by the clock.") + HookNote(other, exe));
             return 0;
         }
@@ -199,20 +219,28 @@ namespace NeatWindows
             return true;
         }
 
-        // The program file stays locked for a moment after it exits.
+        // Never leaves half a program: the new file is written beside the old one and then takes its place.
         static void Copy(string from, string to)
         {
-            for (int attempt = 0; ; attempt++)
-                try
-                {
-                    File.Copy(from, to, true);
-                    return;
-                }
-                catch (IOException)
-                {
-                    if (attempt == 50) throw;
-                    Thread.Sleep(100);
-                }
+            string part = to + ".new";
+            try
+            {
+                File.Copy(from, part, true);
+                // The program file stays locked for a moment after it exits.
+                for (int attempt = 0; ; attempt++)
+                    try
+                    {
+                        if (File.Exists(to)) File.Replace(part, to, null);
+                        else File.Move(part, to);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (attempt == 50 || !(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                        Thread.Sleep(100);
+                    }
+            }
+            finally { Delete(part); }
         }
 
         // The old copy keeps its files, so that nothing is lost if this goes wrong.

@@ -1,0 +1,56 @@
+# NeatWindows
+
+NeatWindows tidies the Windows desktop. It puts your desktop icons in folders that stay out of sight until you ask for them.
+
+- **Folders** that appear when you hold a hotkey or double-click the empty desktop. Drop icons on a folder to put them away, and drag them out to take them back.
+- **Widgets:** clocks, notes, weather, system load, Spotify, Discord and more. See [WIDGETS.md](WIDGETS.md).
+- **A clear or blurred taskbar**, and a Start menu of its own if you want one.
+- **Small dots** instead of notification banners. See [NOTIFICATIONS.md](NOTIFICATIONS.md).
+
+## Install
+
+1. Download the installer for your Windows from the [newest release](https://github.com/Berntsen0/NeatWindows/releases/latest): `NeatWindows-Setup-Windows10.exe` or `NeatWindows-Setup-Windows11.exe`.
+2. Open it. It installs for you only and needs no administrator rights.
+
+The installer is not signed with a certificate that Windows knows, so Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**. If Smart App Control is on in Windows 11, it may block NeatWindows without giving you that choice.
+
+NeatWindows looks for a new version once a day and asks before installing it. To remove it, use **Settings > Apps** in Windows. The files it hid then show on the desktop again.
+
+Tested on Windows 10 22H2 and, in a virtual machine, on Windows 11 26H2. Not tested on ARM.
+
+## What it does to your PC
+
+Some of what NeatWindows does is also what harmful programs do, so here is what, why and where to read it.
+
+| What | Why | Code |
+| --- | --- | --- |
+| Hides files on your desktop (the ordinary "Hidden" setting) | So that icons in a folder leave the desktop. They are not moved. **Settings > About > Restore all desktop icons** shows them again | [DesktopFiles.cs](DesktopFiles.cs) |
+| Listens to the mouse | Right-click and double-click on the empty desktop | [Desktop.cs](Desktop.cs) |
+| Checks whether the hotkey is held | To show the folders | [NeatWindows.cs](NeatWindows.cs) |
+| Listens to the keyboard, only while its own Start menu or the keyboard layout lock is on | The Windows key opens the menu; Win+Space is blocked by the lock | [StartKeys.cs](StartKeys.cs), [KeyboardLock.cs](KeyboardLock.cs) |
+| Windows 11: loads a small DLL into Explorer, only while a clear or blurred taskbar is chosen | The taskbar is drawn inside Explorer, and there is no way to change it from outside | [win11/explorer](win11/explorer), [ExplorerTaskbar.cs](win11/ExplorerTaskbar.cs) |
+| Reads other programs' notifications and turns off their banners, only while the dots are on | To show dots instead. The banners come back when it exits | [WindowsNotes.cs](WindowsNotes.cs) |
+| Runs scripts that you put in a script widget | You choose the script, and it runs with your rights | [WidgetViews.cs](WidgetViews.cs) |
+
+What you type is not stored or sent. NeatWindows uses the internet for this only:
+
+- GitHub (`api.github.com`), once a day, to look for a new version. When you say so, it is downloaded from GitHub too. You can turn that off.
+- `open-meteo.com`, for the weather, if you fill in a city.
+- `discord.com`, to sign in, if you set up Discord.
+
+Updates only install if they are signed with the developer's key. See [Updates.cs](Updates.cs).
+
+## Build it yourself
+
+You need nothing but Windows: the compilers that come with it are enough.
+
+```powershell
+.\build.ps1          # NeatWindows.exe, for the Windows you are on
+.\build-setup.ps1    # both installers
+```
+
+The code is C# 5 with WPF. The tests are PowerShell scripts in `experiments`. They use the real mouse and desktop, so leave the PC alone while they run.
+
+## Licence
+
+[MIT](LICENSE)

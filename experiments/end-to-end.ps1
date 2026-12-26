@@ -62,12 +62,22 @@ function Grab($path, $at) {
   if ([DesktopView]::OnlySelected() -ne $path) { Button 4; throw 'other icons are selected; not dragging' }
 }
 function Button($flags) { [In]::mouse_event($flags,0,0,0,0) }
-function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
+# The program may be replacing the file at this instant.
+function Config { foreach ($n in 1..20) { try { return Get-Content $cfg -Raw | ConvertFrom-Json } catch { if ($n -eq 20) { throw }; Start-Sleep -Milliseconds 50 } } }
 
 $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
 $shell = New-Object -ComObject Shell.Application; $minimized = $false
 try {
   Show-Icons
+  # Until it has started: dragging before that drops the icon on the desktop. A second start waits for the first
+  # one to answer, but only once the first one holds its mutex (Program.IdFor); before that it would take its place.
+  $start = [Diagnostics.Stopwatch]::StartNew()
+  $md5 = [Security.Cryptography.MD5]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($cfg.ToLowerInvariant()))
+  $id = "NeatWindows.$((Get-Process -Id $PID).SessionId).$([BitConverter]::ToString($md5).Replace('-', ''))"
+  $m = $null; WaitFor { [Threading.Mutex]::TryOpenExisting($id, [ref]$m) } | Out-Null
+  if (-not $m) { throw 'the program did not start' }; $m.Dispose()
+  Start-Process $exe -ArgumentList "`"$cfg`" --folder none" -Wait
+  "ready after $($start.ElapsedMilliseconds) ms"; Start-Sleep -Milliseconds 500
   WaitFor { Find $dummy } | Out-Null
   $shell.MinimizeAll(); $minimized = $true; Start-Sleep 1
   # Drop target: the folder at 600,500.
@@ -78,6 +88,7 @@ try {
   foreach ($n in 1..30) { [In]::SetCursorPos([int]($from.x + (646-$from.x)*$n/30), [int]($from.y + (542-$from.y)*$n/30)) | Out-Null; Start-Sleep -Milliseconds 100 }
   Start-Sleep -Milliseconds 300; Button 4
   "drop took effect after $(WaitFor { (Config).folders[0].apps -contains $dummy }) ms"
+  $good = (Config).folders[0].apps -contains $dummy -and (Hidden $dummy) -and (Test-Path -LiteralPath $dummy)
   "in folder=$((Config).folders[0].apps -contains $dummy) hidden=$(Hidden $dummy) recorded=$((Config).hidden -contains $dummy) file still exists=$(Test-Path -LiteralPath $dummy)"
   "icon gone from desktop after another $(WaitFor { -not (Find $dummy) }) ms"
   # The same into the opened folder: it must stay open while something is dragged to it, and close on a click elsewhere.
@@ -89,14 +100,18 @@ try {
   foreach ($n in 1..20) { [In]::SetCursorPos([int]($from.x + ($to[0]-$from.x)*$n/20), [int]($from.y + ($to[1]-$from.y)*$n/20)) | Out-Null; Start-Sleep -Milliseconds 40 }
   "panel open during the drag=$([bool](Get-Panel))"
   Start-Sleep -Milliseconds 300; Button 4; WaitFor { (Config).folders[0].apps -contains $second } | Out-Null
+  $good = $good -and (Config).folders[0].apps -contains $second -and (Hidden $second) -and (Get-Panel)
   "in opened folder=$((Config).folders[0].apps -contains $second) hidden=$(Hidden $second) panel still open=$([bool](Get-Panel))"
   [In]::SetCursorPos(1700, 300) | Out-Null; Start-Sleep -Milliseconds 100; Button 2; Button 4
   "panel closed by a click elsewhere after $(WaitFor { -not (Get-Panel) }) ms"
   Start-Process $exe -ArgumentList "`"$cfg`" --exit" -Wait; Start-Sleep 1
+  $good = $good -and -not (Get-Panel)
   "after exit: folder shortcut hidden=$(Hidden $folder)"
   Start-Process $exe -ArgumentList "`"$cfg`" --restore" -Wait
   "restore: dummy hidden=$(Hidden $dummy)"
   "errors logged: $(Test-Path "$cfg.errors.log")"
+  $good = $good -and -not (Hidden $folder) -and -not (Hidden $dummy) -and -not (Test-Path "$cfg.errors.log")
+  if ($good) { 'ok    everything went as it should' } else { 'FAIL  see the lines above' }
 } finally {
   Button 4; Stop-App $app
   Start-Process $exe -ArgumentList "`"$cfg`" --restore" -Wait   # also after a failure
@@ -104,3 +119,4 @@ try {
   if ($minimized) { $shell.UndoMinimizeALL() }
   Restore-Icons
 }
+if (-not $good) { exit 1 }

@@ -105,7 +105,9 @@ namespace NeatWindows
             };
             watch.Start();
             Closing += delegate { CommitName(); };
-            Closed += delegate { watch.Stop(); };
+            Action news = () => { if (page == AboutPage) Build(); };
+            owner.Updater.Changed += news;
+            Closed += delegate { watch.Stop(); owner.Updater.Changed -= news; };
         }
 
         // Shows the page of one folder, or leaves the window as it is for null.
@@ -119,6 +121,8 @@ namespace NeatWindows
             Build();
             scroll.ScrollToTop();
         }
+
+        public void ShowAbout() { nav.SelectedIndex = AboutPage; }
 
         // Reads everything again: the settings file was edited, or a folder was changed elsewhere.
         public void Reload()
@@ -764,8 +768,15 @@ namespace NeatWindows
             var lines = new StackPanel { Margin = new Thickness(0, 12, 0, 12) };
             foreach (string s in how) lines.Children.Add(new TextBlock { Text = s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) });
             card.Children.Add(lines);
-            Version v = Assembly.GetExecutingAssembly().GetName().Version;
-            Row(card, "Version", v.ToString(), new Border());
+            Updater updater = owner.Updater;
+            Button act = updater.Found == null ? Button("Check for updates", "Check now", () => updater.Look(true))
+                : Button("Update now", Installer.IsInstalled ? "Update now" : "Open the download page", updater.Install);
+            if (updater.Found != null) act.Style = Res("Primary");
+            act.IsEnabled = !updater.Busy;
+            Row(card, "Version " + Updater.Running, updater.Status ?? "Updating keeps your settings, folders and widgets.", act);
+            CheckBox look = Toggle("Look for updates", owner.Config.updates);
+            look.Click += delegate { owner.Config.updates = look.IsChecked == true; owner.SaveSoon(); };
+            Row(card, "Look for updates", "Asks github.com once a day. Nothing is installed without a click.", look);
 
             card = Section(body, "Help");
             Row(card, "Settings file", "Changes you save in it are picked up at once.",

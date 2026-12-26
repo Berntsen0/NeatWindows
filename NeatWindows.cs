@@ -23,7 +23,7 @@ using Forms = System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("NeatWindows")]
 [assembly: System.Reflection.AssemblyProduct("NeatWindows")]
-[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.7.0.0")]
 
 namespace NeatWindows
 {
@@ -50,6 +50,7 @@ namespace NeatWindows
         public List<Folder> folders { get; set; }
         public bool realIcons { get; set; }          // leave folder shortcuts on the desktop after exit
         public bool doubleClick { get; set; }        // a double-click on the bare desktop shows the folders too
+        public bool updates { get; set; }            // look for a newer version once a day
         public List<string> hidden { get; set; }     // desktop files hidden by NeatWindows
         public Dictionary<string, string> ids { get; set; }   // file IDs, to find moved files again
 
@@ -59,7 +60,7 @@ namespace NeatWindows
         public List<Widget> presets { get; set; }     // the user's own, each with a name
         public NotificationOptions notifications { get; set; }
 
-        public Config() { doubleClick = true; }      // on unless the file says otherwise
+        public Config() { doubleClick = updates = true; }   // on unless the file says otherwise
 
         public static Config Load(string path)
         {
@@ -162,6 +163,7 @@ namespace NeatWindows
             b.Append("  \"visibleSeconds\": " + js.Serialize(visibleSeconds) + ",\r\n");
             b.Append("  \"realIcons\": " + js.Serialize(realIcons) + ",\r\n");
             b.Append("  \"doubleClick\": " + js.Serialize(doubleClick) + ",\r\n");
+            b.Append("  \"updates\": " + js.Serialize(updates) + ",\r\n");
             b.Append("  \"look\": " + js.Serialize((look ?? new Look()).Check()) + ",\r\n");
             b.Append("  \"taskbar\": " + js.Serialize((taskbar ?? new TaskbarOptions()).Check()) + ",\r\n");
             b.Append("  \"notifications\": " + js.Serialize((notifications ?? new NotificationOptions()).Check()) + ",\r\n");
@@ -266,6 +268,8 @@ namespace NeatWindows
         SettingsWindow settings;
         readonly WidgetHost widgets;
         readonly Notifier notifier;
+        readonly Updater updater;
+        Action toldClick;      // what a click on the last message does
         readonly DispatcherTimer saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         bool visible, dialogOpen;
         bool byHotkey;         // revealed by the press that is still going on
@@ -279,6 +283,8 @@ namespace NeatWindows
             widgets = new WidgetHost(this);
             notifier = new Notifier(this, IsNormalConfig);
             CreateTray();
+            // Test copies, with settings elsewhere, only look when told to.
+            updater = new Updater(() => IsNormalConfig && config.updates, s => Tell(s, OpenAbout));
             mouse = new MouseWatch(ShowDesktopMenu, Pressed);
             bool isNew = !File.Exists(configPath);
             Config first = Config.Load(configPath);
@@ -523,6 +529,14 @@ namespace NeatWindows
             Reveal();   // the folders stay up while the settings are open, to see what changes do
         }
 
+        public Updater Updater { get { return updater; } }
+
+        void OpenAbout()
+        {
+            OpenSettings(null);
+            settings.ShowAbout();
+        }
+
         // ---- Widgets
 
         public WidgetHost Widgets { get { return widgets; } }
@@ -607,9 +621,19 @@ namespace NeatWindows
             catch (Exception ex) { Tell("config.json was not reloaded: " + ex.Message); }
         }
 
-        public void Tell(string message)
+        public void Tell(string message) { Tell(message, null); }
+
+        void Tell(string message, Action click)
         {
+            toldClick = click;
             tray.ShowBalloonTip(5000, "NeatWindows", message, Forms.ToolTipIcon.Info);
+        }
+
+        // A click on the last message, in the list behind the grey dot.
+        public void MessageClicked()
+        {
+            if (toldClick != null) toldClick();
+            else OpenSettings(null);
         }
 
         void CreateTray()
@@ -636,6 +660,7 @@ namespace NeatWindows
                 ContextMenu = menu,
                 Visible = true
             };
+            tray.BalloonTipClicked += delegate { if (toldClick != null) toldClick(); };
             tray.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) OpenSettings(null); };
         }
 
@@ -644,6 +669,7 @@ namespace NeatWindows
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemLookChanged;
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= ScreensChanged;
             mouse.Dispose();
+            updater.Stop();
             if (saveTimer.IsEnabled) Save();
             widgets.Dispose();
             notifier.Dispose();
@@ -1021,6 +1047,7 @@ namespace NeatWindows
             if (message.Length == 1 && message[0] == "--restore") { RestoreAll(); return; }
             if (message.Length == 1 && message[0] == "--exit") { Application.Current.Shutdown(); return; }
             if (message.Length == 1 && message[0] == "--settings") { OpenSettings(null); return; }
+            if (message.Length == 1 && message[0] == "--updated") { Tell("NeatWindows is updated to version " + Updater.Running + "."); return; }
             if (message.Length == 1 && message[0] == "--panel") { OpenPanel(); return; }
             if (message.Length == 1 && message[0] == "--examples") { notifier.Examples(); return; }
             if (view == null && !dialogOpen) ReloadIfEdited();

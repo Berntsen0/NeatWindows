@@ -1,6 +1,7 @@
 NeatWindows.exe
 NeatWindows-Setup*.exe
 NeatWindows*.zip
+release/
 config.json
 *.ico
 experiments/*.exe

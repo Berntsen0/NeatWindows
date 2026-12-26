@@ -1,4 +1,4 @@
-NeatWindows 0.6.0
+NeatWindows {version}
 Folders for your desktop icons, widgets, a tidier Start menu and a clear taskbar.
 
 
@@ -25,7 +25,12 @@ NeatWindows cannot be installed on that PC.
 
 UPDATING
 
-Open a newer installer. It replaces the old version and keeps your settings,
+NeatWindows looks for a new version once a day and tells you, by the clock or
+behind its grey dot at the top of the screen. Click that message, or open the
+settings > About, and choose "Update now".
+You can turn the looking off there.
+
+Opening a newer installer yourself works too. Both ways keep your settings,
 folders and widgets.
 
 
