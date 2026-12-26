@@ -75,6 +75,15 @@ public static class DesktopView
         return found;
     }
 
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint message, IntPtr wp, IntPtr lp);
+
+    // Turns "Show desktop icons" on or off, as Explorer's own View menu does.
+    public static void ToggleIcons()
+    {
+        PostMessage(GetParent(List()), 0x111 /* WM_COMMAND */, new IntPtr(0x7402), IntPtr.Zero);
+    }
+
     public class Icon { public string Path; public int X, Y; }
 
     public static List<Icon> Icons()

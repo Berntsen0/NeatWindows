@@ -87,7 +87,38 @@ try {
   Key 27; Key 27 $true; Start-Sleep -Milliseconds 400
   To $spot; Btn 8; Btn 16; Start-Sleep -Milliseconds 500; To @(1280, ($spot[1] + 240)); Shot 'menu-more'
   Check 'no errors logged' { -not (Test-Path "$cfg.errors.log") }
-  Key 27; Key 27 $true
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  Add-Type -Name Vis -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);'
+  function IconsShown { [W.Vis]::IsWindowVisible([DesktopView]::List()) }
+  # The middle of an entry of our menu, by its text; $null if it is not there.
+  function Entry($name) {
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    $mine = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $app.Id
+    $named = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name
+    foreach ($w in $root.FindAll('Children', $mine)) { $e = $w.FindFirst('Descendants', $named); if ($e) { $r = $e.Current.BoundingRectangle; return @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) } }
+  }
+  function Menu { To $spot; Btn 8; Btn 16; Start-Sleep -Milliseconds 500 }
+  function Press($name) { $at = Entry $name; if (-not $at) { $script:failed++; "FAIL  no entry '$name'"; return }; To $at; Start-Sleep -Milliseconds 600; Btn 2; Btn 4; Start-Sleep -Milliseconds 600 }
+  Key 27; Key 27 $true; Start-Sleep -Milliseconds 400
+  $shown = IconsShown
+  try {
+    Menu; Press 'Show desktop icons'
+    Check 'Show desktop icons turns them over' { (IconsShown) -ne $shown }
+    Menu; Shot 'menu-toggled'; Press 'Show desktop icons'
+    Check 'and back' { (IconsShown) -eq $shown }
+  } finally { if ((IconsShown) -ne $shown) { [DesktopView]::ToggleIcons() } }
+  if ($shown) {
+    $desk = [Environment]::GetFolderPath('Desktop'); $before = @(Get-ChildItem $desk -Name)
+    Menu; To (Entry 'New file'); Start-Sleep -Milliseconds 900; Shot 'new-file'
+    To @(600, 700); Btn 2; Btn 4; Start-Sleep -Milliseconds 400
+    Check 'a click elsewhere closes the menu and its submenu' { -not (Entry 'New file') -and -not (Entry 'Text Document') }
+    Menu; To (Entry 'New file'); Start-Sleep -Milliseconds 900; Press 'Text Document'; Start-Sleep 1
+    $made = @(Get-ChildItem $desk -Name | Where-Object { $before -notcontains $_ })
+    Check "New file makes a text document ($($made -join ', '))" { $made.Count -eq 1 -and $made[0] -like 'New Text Document*.txt' }
+    foreach ($m in $made) { if ($m -like 'New Text Document*.txt') { Remove-Item -LiteralPath (Join-Path $desk $m) } }
+    Check 'the menu closed after it' { -not (Entry 'New file') }
+  }
+  Check 'no errors from the new entries' { -not (Test-Path "$cfg.errors.log") }
 } finally {
   [In]::mouse_event(4,0,0,0,[IntPtr]::Zero); foreach ($k in 0x87, 0x10) { [In]::keybd_event($k,0,2,[IntPtr]::Zero) }
   Start-Process $exe -ArgumentList "`"$cfg`" --exit" -Wait

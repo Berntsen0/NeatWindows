@@ -894,11 +894,18 @@ namespace NeatWindows
             // StaysOpen: WPF would close it at once when a folder had the focus, so we close it ourselves.
             var menu = new ContextMenu { Placement = PlacementMode.AbsolutePoint, StaysOpen = true };
             menu.Items.Add(Entry("\uE8F4", "New NeatWindows folder", () => NewFolder(at)));
-            // With the desktop icons turned off, a new Windows folder could not be seen.
-            if (!Band.Needed) menu.Items.Add(Entry("\uE8B7", "New folder", () => NewDirectory(at)));
-            // No submenu here: a press outside the menu's own box closes it, submenus included.
+            // With the desktop icons turned off, a new Windows folder or file could not be seen.
+            bool icons = !Band.Needed;
+            if (icons)
+            {
+                menu.Items.Add(Entry("\uE8B7", "New folder", () => NewDirectory(at)));
+                menu.Items.Add(NewFileEntry(at));
+            }
             menu.Items.Add(Entry("\uE710", "Add widget...", () => OpenWidgetSettings(null)));
             menu.Items.Add(new Separator());
+            MenuItem show = Ui.Item("Show desktop icons", DesktopView.ToggleIcons);
+            show.IsChecked = icons;
+            menu.Items.Add(show);
             menu.Items.Add(Entry("\uE7F4", "Display settings", () => Start("ms-settings:display")));
             menu.Items.Add(Entry("\uE771", "Personalise", () => Start("ms-settings:personalization")));
             menu.Items.Add(Entry("\uE713", "NeatWindows settings", () => OpenSettings(null)));
@@ -918,6 +925,35 @@ namespace NeatWindows
             menu.Closed += delegate { if (desktopMenu == menu) desktopMenu = null; };
             desktopMenu = menu;
             menu.IsOpen = true;
+        }
+
+        MenuItem NewFileEntry(System.Drawing.Point at)
+        {
+            MenuItem item = new MenuItem { Header = "New file", Icon = Menus.Symbol("\uE8A5") };
+            item.Items.Add(new MenuItem { IsEnabled = false });     // makes it a submenu before it is filled
+            bool filled = false;
+            item.SubmenuOpened += delegate
+            {
+                if (filled) return;
+                filled = true;
+                item.Items.Clear();
+                foreach (NewFileKind each in NewFiles.All())
+                {
+                    NewFileKind kind = each;
+                    item.Items.Add(Ui.Item(kind.Name.Replace("_", "__"), () => NewFile(kind, at)));
+                }
+            };
+            return item;
+        }
+
+        // Whether a place on the screen is on a menu or on one of its open submenus, each a window of its own.
+        static bool OnMenu(Visual part, ItemsControl menu, Point at)
+        {
+            var source = part == null ? null : PresentationSource.FromVisual(part);
+            var box = source == null ? null : source.RootVisual as FrameworkElement;
+            if (box != null && new Rect(box.RenderSize).Contains(box.PointFromScreen(at))) return true;
+            return menu.Items.OfType<MenuItem>().Where(i => i.IsSubmenuOpen)
+                .Any(i => OnMenu(i.Items.OfType<MenuItem>().FirstOrDefault(), i, at));
         }
 
         void CloseDesktopMenu()
@@ -949,7 +985,7 @@ namespace NeatWindows
             DoubleClick(x, y, primary, time);
             ContextMenu menu = desktopMenu;
             if (menu == null || PresentationSource.FromVisual(menu) == null) return;
-            if (!new Rect(menu.RenderSize).Contains(menu.PointFromScreen(new Point(x, y)))) CloseDesktopMenu();
+            if (!OnMenu(menu, menu, new Point(x, y))) CloseDesktopMenu();
         }
 
         void Start(string what)
@@ -970,6 +1006,13 @@ namespace NeatWindows
             }
             catch (IOException ex) { Tell("No folder made: " + ex.Message); }
             catch (UnauthorizedAccessException ex) { Tell("No folder made: " + ex.Message); }
+        }
+
+        void NewFile(NewFileKind kind, System.Drawing.Point at)
+        {
+            try { PlaceWhenShown(kind.Make(DesktopFiles.UserDesktop), at); }
+            catch (IOException ex) { Tell("No file made: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { Tell("No file made: " + ex.Message); }
         }
 
         // A message from a second copy, started by a folder shortcut or with --restore.
