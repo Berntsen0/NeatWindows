@@ -157,8 +157,15 @@ namespace NeatWindows
         {
             Config c = Config.Load(config);
             Action save = () => c.Save(config);
-            foreach (string app in c.folders.SelectMany(f => f.apps).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
-                DesktopFiles.Hide(c, app, save);
+            List<string> refused = c.folders.SelectMany(f => f.apps).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                .Where(app => !DesktopFiles.Hide(c, app, save) && DesktopFiles.CanAsk(app, true)).ToList();
+            if (!quiet && refused.Count > 0)
+            {
+                DesktopFiles.Record(c, refused);
+                save();
+                DesktopFiles.Ask(true, refused);
+                DesktopFiles.Settle(c, refused);
+            }
             save();
         }
 
@@ -322,7 +329,7 @@ namespace NeatWindows
             if (File.Exists(config))
             {
                 Config c = Config.Load(config);   // an unreadable file stops here: it says what is hidden
-                missing = DesktopFiles.RestoreAll(c);
+                missing = quiet ? DesktopFiles.RestoreAll(c) : DesktopFiles.RestoreAllAsking(c);
                 c.Save(config);
                 if (c.notifications.bannersBefore.Count > 0)
                 {
@@ -353,7 +360,7 @@ namespace NeatWindows
             string message = "NeatWindows is uninstalled.";
             if (keep) message += "\n\nYour settings are still in " + folder;
             if (missing.Count > 0)
-                message += "\n\nThese files were not found, so they may still be hidden:\n" + string.Join("\n", missing.ToArray());
+                message += "\n\nThese files were not found or could not be shown again, so they may still be hidden:\n" + string.Join("\n", missing.ToArray());
             if (HooksName(Self)) message += "\n\nClaude Code's hooks still name the program. Remove them from %USERPROFILE%\\.claude\\settings.json";
             Say(message);
             DeleteSelf(folder);

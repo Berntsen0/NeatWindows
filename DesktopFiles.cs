@@ -1,6 +1,8 @@
 // Hiding, restoring and keeping track of files that were put in a folder.
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -228,6 +230,71 @@ namespace NeatWindows
         public static List<string> RestoreAll(Config c)
         {
             return c.hidden.ToList().Where(p => !Unhide(c, p)).ToList();
+        }
+
+        // ---- Icons for all users of the PC. Only an administrator can change those, so Windows is asked to run
+        // a second copy as administrator, which does nothing else: NeatWindows.exe --hide|--show files...
+
+        static bool ForAll(string path)
+        {
+            try { return Same(Path.GetDirectoryName(path), PublicDesktop); }
+            catch (ArgumentException) { return false; }
+            catch (PathTooLongException) { return false; }
+        }
+
+        // Could an administrator still hide (or show) this file?
+        public static bool CanAsk(string path, bool hide)
+        {
+            return ForAll(path) && Exists(path) && IsHidden(path) != hide;
+        }
+
+        // What that second copy does.
+        public static void AsAdministrator(string[] args)
+        {
+            foreach (string path in args.Skip(1).Where(p => ForAll(p) && Exists(p))) TrySetHidden(path, args[0] == "--hide");
+        }
+
+        // Asks once for all of them, and waits for the answer. Look at the files to see what came of it.
+        public static void Ask(bool hide, IEnumerable<string> paths)
+        {
+            List<string> some = paths.Where(p => CanAsk(p, hide)).ToList();
+            if (some.Count == 0) return;
+            try
+            {
+                using (Process p = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName,
+                    (hide ? "--hide" : "--show") + string.Concat(some.Select(s => " \"" + s + "\"").ToArray())) { UseShellExecute = true, Verb = "runas" }))
+                    if (p != null) p.WaitForExit(30000);
+            }
+            catch (Win32Exception) { }   // the answer was no
+            foreach (string path in some.Where(p => !CanAsk(p, hide))) Refresh(path);
+        }
+
+        // Before asking to hide files: a crash must not lose track of them.
+        public static void Record(Config c, IEnumerable<string> paths)
+        {
+            foreach (string path in paths)
+            {
+                c.hidden.RemoveAll(h => Same(h, path));
+                c.hidden.Add(path);
+                c.ids[path] = FileIds.Of(path);
+            }
+        }
+
+        // Afterwards: forgets the ones that were not hidden, and returns them.
+        public static List<string> Settle(Config c, IEnumerable<string> paths)
+        {
+            List<string> refused = paths.Where(p => CanAsk(p, true)).ToList();
+            c.hidden.RemoveAll(h => refused.Any(p => Same(h, p)));
+            return refused;
+        }
+
+        // RestoreAll, and asks for the ones that need an administrator.
+        public static List<string> RestoreAllAsking(Config c)
+        {
+            List<string> failed = RestoreAll(c);
+            if (!failed.Any(p => CanAsk(p, false))) return failed;
+            Ask(false, failed);
+            return RestoreAll(c);
         }
 
         // Follows files that were moved or renamed since the last look. True if the config changed.

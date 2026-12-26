@@ -23,7 +23,7 @@ using Forms = System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("NeatWindows")]
 [assembly: System.Reflection.AssemblyProduct("NeatWindows")]
-[assembly: System.Reflection.AssemblyVersion("0.7.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.7.2.0")]
 
 namespace NeatWindows
 {
@@ -373,9 +373,11 @@ namespace NeatWindows
                 foreach (Folder f in config.folders) Shortcuts.Delete(f);
                 Apply(next);
                 var filed = new HashSet<string>(config.folders.SelectMany(f => f.apps), StringComparer.OrdinalIgnoreCase);
-                foreach (string path in config.hidden.Where(h => !filed.Contains(h)).ToList()) DesktopFiles.Unhide(config, path);
-                foreach (string path in filed) DesktopFiles.Hide(config, path, Save);
+                List<string> show = config.hidden.Where(h => !filed.Contains(h)).ToList().Where(h => !DesktopFiles.Unhide(config, h)).ToList();
+                List<string> hide = filed.Where(f => !DesktopFiles.Hide(config, f, Save)).ToList();
                 Save();
+                ShowAsAdministrator(show, null);
+                HideAsAdministrator(hide);
                 if (settings != null) Reveal();
             }
             catch (Exception ex) { Tell("The backup was not restored: " + ex.Message); }
@@ -1078,7 +1080,7 @@ namespace NeatWindows
         {
             List<string> failed = DesktopFiles.RestoreAll(config);
             Save();
-            SayStillHidden(failed);
+            ShowAsAdministrator(failed, null);
             List<string> missing = failed.Where(m => !DesktopFiles.Exists(m)).ToList();
             if (missing.Count > 0)
                 Tell("Not found, so possibly still hidden: " + string.Join(", ", missing.Select(m => Path.GetFileName(m)).ToArray()));
@@ -1170,12 +1172,11 @@ namespace NeatWindows
                 if (!DesktopFiles.Exists(p) || Shortcuts.IsFolder(p)) continue;   // nor can a folder go inside a folder
                 if (!folder.apps.Contains(p, StringComparer.OrdinalIgnoreCase)) folder.apps.Add(p);
                 if (!config.ids.ContainsKey(p)) config.ids[p] = FileIds.Of(p);
-                if (!DesktopFiles.Hide(config, p, Save)) refused.Add(Path.GetFileNameWithoutExtension(p));
+                if (!DesktopFiles.Hide(config, p, Save)) refused.Add(p);
             }
-            if (refused.Count > 0)
-                Tell("Added, but no rights to hide the icon: " + string.Join(", ", refused.ToArray()));
             Save();
             Changed(folder);
+            HideAsAdministrator(refused);
         }
 
         // Takes apps out of a folder. With dropPx they were dragged to that place on the screen.
@@ -1183,10 +1184,12 @@ namespace NeatWindows
         {
             int n = 0;
             var failed = new List<string>();
+            var places = new Dictionary<string, System.Drawing.Point>(StringComparer.OrdinalIgnoreCase);
             foreach (string app in apps)
             {
                 folder.apps.RemoveAll(a => string.Equals(a, app, StringComparison.OrdinalIgnoreCase));
-                if (!Unfile(app)) failed.Add(app);
+                bool back = Unfile(app);
+                if (!back) failed.Add(app);
                 if (dropPx == null) continue;
                 string icon = app;
                 if (!DesktopFiles.OnDesktop(app))
@@ -1196,11 +1199,13 @@ namespace NeatWindows
                     catch (Exception ex) { Tell("No shortcut made for " + Icons.NameOf(app) + ": " + ex.Message); continue; }
                 }
                 // Each one below the last, and none underneath a widget.
-                PlaceWhenShown(icon, widgets.Beside(new System.Drawing.Point(dropPx.Value.X, dropPx.Value.Y + 100 * n++)));
+                System.Drawing.Point place = widgets.Beside(new System.Drawing.Point(dropPx.Value.X, dropPx.Value.Y + 100 * n++));
+                if (back) PlaceWhenShown(icon, place);
+                else places[app] = place;
             }
             Save();
             Changed(folder);
-            SayStillHidden(failed);
+            ShowAsAdministrator(failed, places);
         }
 
         // The closed folder at a place on the screen (in pixels), or null.
@@ -1320,13 +1325,62 @@ namespace NeatWindows
                 || DesktopFiles.Unhide(config, app);
         }
 
-        // Icons on the Public Desktop that were hidden while NeatWindows ran as administrator.
-        void SayStillHidden(List<string> failed)
+        static string Names(List<string> files)
         {
-            List<string> refused = failed.Where(f => DesktopFiles.Exists(f) && DesktopFiles.IsHidden(f)).ToList();
-            if (refused.Count > 0)
-                Tell("Still hidden, as only administrators can show it: " + string.Join(", ", refused.Select(f => Path.GetFileNameWithoutExtension(f)).ToArray())
-                    + ". In a Command Prompt run as administrator: attrib -h \"" + refused[0] + "\"");
+            return string.Join(", ", files.Select(f => Path.GetFileNameWithoutExtension(f)).ToArray());
+        }
+
+        // Waits for Windows' administrator question on a thread of its own: the mouse hook must keep answering.
+        void Ask(bool hide, List<string> files, Action then)
+        {
+            Dispatcher ui = Application.Current.Dispatcher;
+            var thread = new Thread(() =>
+            {
+                try { DesktopFiles.Ask(hide, files); }
+                finally { ui.BeginInvoke(then); }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        // For files in a folder that could not be hidden: icons for all users of the PC.
+        void HideAsAdministrator(List<string> files)
+        {
+            List<string> ask = files.Where(f => DesktopFiles.CanAsk(f, true)).ToList(), others = files.Except(ask).ToList();
+            if (others.Count > 0) Tell("Added, but no rights to hide the icon: " + Names(others));
+            if (ask.Count == 0) return;
+            DesktopFiles.Record(config, ask);
+            Save();
+            Ask(true, ask, () =>
+            {
+                List<string> refused = DesktopFiles.Settle(config, ask);
+                Save();
+                if (refused.Count > 0) Tell("In the folder, but also still on the desktop, as only an administrator can hide it: " + Names(refused));
+                // Taken out of the folder again before the answer.
+                ShowAsAdministrator(ask.Except(refused).Where(f => !Unfile(f)).ToList(), null);
+            });
+        }
+
+        // For files that left their folder and could not be shown. They then go to their place, if they have one.
+        void ShowAsAdministrator(List<string> files, Dictionary<string, System.Drawing.Point> places)
+        {
+            List<string> ask = files.Where(f => DesktopFiles.CanAsk(f, false)).ToList();
+            if (ask.Count == 0) return;
+            Ask(false, ask, () =>
+            {
+                List<string> refused = ask.Where(f => DesktopFiles.CanAsk(f, false)).ToList();
+                foreach (string f in ask.Except(refused))
+                {
+                    DesktopFiles.Unhide(config, f);   // takes it off the record
+                    System.Drawing.Point place;
+                    if (places != null && places.TryGetValue(f, out place)) PlaceWhenShown(f, place);
+                }
+                Save();
+                if (refused.Count > 0)
+                    Tell("Still hidden, as only an administrator can show it: " + Names(refused)
+                        + ". In a Command Prompt run as administrator: attrib -h \"" + refused[0] + "\"");
+            });
         }
 
         string FreeName()
@@ -1408,7 +1462,7 @@ namespace NeatWindows
                 tiles.Remove(t);
                 t.Close();
             }
-            SayStillHidden(failed);
+            ShowAsAdministrator(failed, null);
         }
     }
 
@@ -1467,6 +1521,12 @@ namespace NeatWindows
                 AgentSignals.Hook(args[1]);
                 return;
             }
+            // Run as administrator by DesktopFiles.Ask.
+            if (args.Length > 1 && (args[0] == "--hide" || args[0] == "--show"))
+            {
+                DesktopFiles.AsAdministrator(args);
+                return;
+            }
             if (args.Length > 0 && (args[0] == "--install" || args[0] == "--uninstall"))
             {
                 Environment.ExitCode = Installer.Run(args);
@@ -1496,7 +1556,7 @@ namespace NeatWindows
                     try
                     {
                         Config c = Config.Load(path);
-                        DesktopFiles.RestoreAll(c);
+                        DesktopFiles.RestoreAllAsking(c);
                         c.Save(path);
                     }
                     catch (Exception ex) { MessageBox.Show("Could not restore with " + path + "\n" + ex.Message, "NeatWindows"); }
