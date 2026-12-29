@@ -45,6 +45,7 @@ namespace NeatWindows
 
         static readonly object gate = new object();
         static readonly Dictionary<string, Talk> talks = new Dictionary<string, Talk>();
+        static readonly HashSet<string> dropped = new HashSet<string>();   // still listened to, but no longer wanted
         static string app = "", self = "", failure = "", refused = "";
         static DiscordState state = DiscordState.Connecting;
         static bool signIn;
@@ -72,6 +73,37 @@ namespace NeatWindows
                 thread = new Thread(Run) { IsBackground = true, Name = "Discord" };
                 thread.Start();
             }
+        }
+
+        // Stops listening to all others. Discord allows only ten, so somebody who was removed must not count.
+        public static void Keep(HashSet<string> channels)
+        {
+            lock (gate)
+                foreach (string c in talks.Keys.Where(c => !channels.Contains(c)).ToList())
+                {
+                    if (talks[c].Listening) dropped.Add(c);
+                    talks.Remove(c);
+                }
+        }
+
+        // One entry of a list as Chosen reads it. The name can have none of the signs that divide the list.
+        public static string Entry(string channel, string name)
+        {
+            name = Regex.Replace(name, "[,;=\r\n]", " ").Trim();
+            return (name.Length > 0 ? name + " = " : "") + "https://discord.com/channels/@me/" + channel;
+        }
+
+        // The library with the people of this list in it too. With rename, a name in the list replaces the one it had.
+        public static string Remember(string library, string list, bool rename)
+        {
+            var all = Chosen(library);
+            foreach (var c in Chosen(list))
+            {
+                int at = all.FindIndex(a => a.Key == c.Key);
+                if (at < 0) all.Add(c);
+                else if (c.Value.Length > 0 && (rename || all[at].Value.Length == 0)) all[at] = c;
+            }
+            return string.Join(", ", all.Select(a => Entry(a.Key, a.Value)).ToArray());
         }
 
         // "Alex = link to the DM, Sam = 1234..." to channel and name; the name may be left out.
@@ -149,6 +181,7 @@ namespace NeatWindows
             lock (gate)
             {
                 id = app;
+                dropped.Clear();
                 foreach (Talk t in talks.Values) { t.Listening = false; t.Voices.Clear(); }
             }
             Connect();
@@ -161,13 +194,16 @@ namespace NeatWindows
             lock (gate) { state = DiscordState.Connected; refused = ""; }
             while (true)
             {
-                List<string> added;
+                List<string> added, gone;
                 lock (gate)
                 {
                     if (app != id) return;
+                    gone = dropped.ToList();
+                    dropped.Clear();
                     added = talks.Where(t => !t.Value.Listening).Select(t => t.Key).ToList();
                     foreach (string c in added) talks[c].Listening = true;
                 }
+                foreach (string c in gone) Unsubscribe(c);
                 foreach (string c in added) Subscribe(c);
                 Json m = Next(500, false);
                 if (m != null) Handle(m);
@@ -255,14 +291,23 @@ namespace NeatWindows
             return m != null && m.TryGetValue(key, out o) && o != null ? o.ToString() : "";
         }
 
+        static readonly string[] Events = { "MESSAGE_CREATE", "VOICE_STATE_CREATE", "VOICE_STATE_DELETE" };
+
+        // An error is no matter: then it was not listened to.
+        static void Unsubscribe(string channel)
+        {
+            foreach (string evt in Events) Ask("UNSUBSCRIBE", new Json { { "channel_id", channel } }, evt);
+        }
+
         static void Subscribe(string channel)
         {
+            Talk t;
             var args = new Json { { "channel_id", channel } };
-            foreach (string evt in new[] { "MESSAGE_CREATE", "VOICE_STATE_CREATE", "VOICE_STATE_DELETE" })
+            foreach (string evt in Events)
             {
                 Json r = Ask("SUBSCRIBE", args, evt);
                 if (Str(r, "evt") != "ERROR") continue;
-                lock (gate) talks[channel].Problem = "Discord does not know the direct message " + channel;
+                lock (gate) if (talks.TryGetValue(channel, out t)) t.Problem = "Discord does not know the direct message " + channel;
                 return;
             }
             // Who is calling already, and the name if only a link was given.
@@ -270,7 +315,7 @@ namespace NeatWindows
             object list;
             lock (gate)
             {
-                Talk t = talks[channel];
+                if (!talks.TryGetValue(channel, out t)) return;   // removed in the meantime
                 t.Problem = null;
                 if (data != null && data.TryGetValue("voice_states", out list) && list is IEnumerable)
                     foreach (Json v in ((IEnumerable)list).OfType<Json>()) Voice(t, Under(v, "user"), true);
@@ -318,7 +363,8 @@ namespace NeatWindows
                 if (data == null || !data.TryGetValue("voice_states", out list) || !(list is IEnumerable)) list = new object[0];
                 lock (gate)
                 {
-                    Talk t = talks[channel];
+                    Talk t;
+                    if (!talks.TryGetValue(channel, out t)) continue;   // removed in the meantime
                     var now = ((IEnumerable)list).OfType<Json>().Select(v => Str(Under(v, "user"), "id")).ToList();
                     t.Voices.Clear();
                     foreach (string who in now) t.Voices.Add(who);

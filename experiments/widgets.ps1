@@ -391,8 +391,10 @@ try {
     Do-Guide 'Remove Alex'
     Type-Guide 'Message link' 'https://discord.com/channels/@me/333333333333333333/444444444444444444'
     Do-Guide 'Next'
-    Check 'a link that was not added yet is kept by Next' { (People) -like '*333333333333333333' }
-    Do-Guide 'Back'; Do-Guide 'Remove direct message 333333333333333333'
+    Check 'a link that was not added yet is kept by Next, with the name from the library' { (People) -like 'Alex = *333333333333333333' }
+    Do-Guide 'Back'; Do-Guide 'Remove Alex'
+    Do-Guide 'Add Alex from library'; Check 'somebody who was removed is added again from the library' { (People) -like 'Alex = *333333333333333333' }
+    Shot-Guide 'guide-library'; Do-Guide 'Remove Alex'
     (Guide).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); Start-Sleep -Milliseconds 500
     # The same list on the page of the widget.
     Type-Page "Person's name" 'Sam'; Type-Page 'Message link' '555555555555555555'
@@ -403,12 +405,19 @@ try {
     Type-Page 'Name of Sam  my   friend' 'Sam'; To-View 'Message link'
     foreach ($n in 1..9) { Type-Page "Person's name" $(if ($n -eq 4) { 'Somebody with a very long name that does not fit in the field at all, whatever the width' } else { "Person $n" }); Type-Page 'Message link' "https://discord.com/channels/@me/60000000000000000$n/1"; Press 'Add person' }
     Check 'ten people fit' { ((People) -split ',').Count -eq 10 -and (Named '10 of 10') }
+    Check 'with ten, nobody can be added from the library' { -not (Named 'Add Alex from library').Current.IsEnabled }
     Type-Page 'Message link' '777777777777777777'
     Check 'and no more' { -not (Named 'Add person').Current.IsEnabled }
     Shot-Window 'people-ten-dark'
     Type-Page 'Message link' ''
     foreach ($n in 1..9) { Press $(if ($n -eq 4) { 'Remove Somebody with a very long name that does not fit in the field at all  whatever the width' } else { "Remove Person $n" }) }
     Check 'and they are removed again' { (People) -like 'Sam = *' -and (People) -notlike '*,*' }
+    Check 'and all stay in the library' { ((Config).discordPeople -split ',').Count -eq 11 }
+    To-View 'Add Person 1 from library'; Shot-Window 'people-library-dark'
+    Press 'Forget Person 2'; Check 'the library forgets one' { ((Config).discordPeople -split ',').Count -eq 10 -and -not (Window).FindFirst($all, (New-Object Windows.Automation.PropertyCondition $A::NameProperty, 'Add Person 2 from library')) }
+    Press 'Undo remove'; Check 'and Undo brings that one back' { ((Config).discordPeople -split ',').Count -eq 11 -and (Named 'Add Person 2 from library') }
+    Press 'Add Person 1 from library'; Check 'one is added from it' { (People) -like 'Sam = *, Person 1 = *600000000000000001' }
+    Press 'Remove Person 1'
     Press 'How do I get the link?'; To-View 'How do I get the link?'
     Shot-Window 'people-help-dark'
     # And on the page of the notifications, which shows the list of the widget.

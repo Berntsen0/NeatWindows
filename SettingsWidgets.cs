@@ -515,7 +515,7 @@ namespace NeatWindows
                 }
                 foreach (WidgetSetting setting in kind.Settings)
                     if (kind.Id == "discord" && setting.Key == "people")
-                        Wide(card, setting.Name, setting.Explain, people = new DiscordPeople(
+                        Wide(card, setting.Name, setting.Explain, people = new DiscordPeople(owner,
                             () => { Widget w = owner.Config.widgets.FirstOrDefault(x => x.id == id); return w == null ? "" : w.Get("people"); },
                             v => change(w => w.Set("people", v)), commits, true));
                     else SettingRow(card, widget, setting, change);

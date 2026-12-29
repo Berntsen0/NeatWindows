@@ -307,7 +307,7 @@ namespace NeatWindows
             bool shared = owner.Notifier.PeopleShared;
             Wide(card, "People", "Only these show. " + (shared ? "This is the list of the Discord widget: a change here changes it there too."
                 : owner.Notifier.WidgetHasPeople ? "This list is only for the dots. Remove everyone to use the Discord widget's list again." : ""),
-                people = new DiscordPeople(() => owner.Notifier.DiscordPeople, v =>
+                people = new DiscordPeople(owner, () => owner.Notifier.DiscordPeople, v =>
                 {
                     owner.Notifier.SetPeople(v);
                     // Emptying a list of its own brings back the widget's, and then the words above are wrong.

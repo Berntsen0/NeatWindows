@@ -1,5 +1,5 @@
 // The list of Discord people in the settings and in the guide: a row for each, and a place under it to paste
-// a message link. It is saved as the text "Alex = link, Sam = link", which Discord.Chosen reads.
+// a message link. Whoever was added once stays in a library, to add again with one click. It is saved as the text "Alex = link, Sam = link", which Discord.Chosen reads.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,23 +19,26 @@ namespace NeatWindows
         const int Most = 10;   // Discord allows an application like the user's no more
         static readonly string[] Colours = { "#5865F2", "#2D7D46", "#C03A3E", "#A3557B", "#9A6200", "#2F7F8F", "#7A5AC8" };
 
+        readonly Controller owner;
         readonly Func<string> get;
         readonly Action<string> set;
         readonly List<Action> commits;
-        readonly StackPanel rows = new StackPanel();
+        readonly StackPanel rows = new StackPanel(), library = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
         readonly DockPanel undo = new DockPanel { Margin = new Thickness(0, 4, 0, 4), Visibility = Visibility.Collapsed };
         readonly TextBlock count = Faint(""), undoText = Faint(""), verdict = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
         readonly TextBox link = Box("Message link"), name = Box("Person's name");
         readonly Button add;
-        string drawn, before;           // the text the rows were made from, and the one Undo puts back
+        string drawn, drawnLibrary;     // the texts the rows and the library were made from
+        Action undone;                  // what Undo does
         Action rename;                  // saves the name being typed in a row
 
         // Told after every change here, also of what is typed.
         public Action Changed;
 
         // commits: the settings window's fields that are saved when the page is left, or null.
-        public DiscordPeople(Func<string> get, Action<string> set, List<Action> commits, bool help)
+        public DiscordPeople(Controller owner, Func<string> get, Action<string> set, List<Action> commits, bool help)
         {
+            this.owner = owner;
             this.get = get;
             this.set = set;
             this.commits = commits;
@@ -43,12 +46,13 @@ namespace NeatWindows
 
             Children.Add(rows);
             Button back = Make("Undo remove", "Undo");
-            back.Click += delegate { Save(before); };
+            back.Click += delegate { if (undone != null) undone(); };
             DockPanel.SetDock(back, Dock.Right);
             undo.Children.Add(back);
             undoText.VerticalAlignment = VerticalAlignment.Center;
             undo.Children.Add(undoText);
             Children.Add(undo);
+            Children.Add(library);
 
             var head = new DockPanel { Margin = new Thickness(0, 12, 0, 6) };
             DockPanel.SetDock(count, Dock.Right);
@@ -100,7 +104,7 @@ namespace NeatWindows
         // Shows the list again if it was changed elsewhere.
         public void Refresh()
         {
-            if (drawn != (get() ?? "")) Show();
+            if (drawn != (get() ?? "") || drawnLibrary != owner.Config.discordPeople) Show();
             Check();
         }
 
@@ -113,15 +117,19 @@ namespace NeatWindows
 
         static string Clean(string typed) { return Regex.Replace(typed, "[,;=\r\n]", " ").Trim(); }
 
-        static string Entry(string channel, string who)
+        // Everyone goes into the library, also who was only in the list, such as by hand in the file.
+        void Store(string list)
         {
-            return (who.Length > 0 ? who + " = " : "") + "https://discord.com/channels/@me/" + channel;
+            owner.Config.discordPeople = Discord.Remember(owner.Config.discordPeople, get(), true);
+            set(list);
+            owner.Config.discordPeople = Discord.Remember(owner.Config.discordPeople, get(), true);
+            Discord.Keep(owner.Config.DiscordChannels());
+            owner.SaveSoon();
         }
 
         void Save(string list)
         {
-            before = null;
-            set(list);
+            Store(list);
             Show();
             Check();
         }
@@ -139,8 +147,13 @@ namespace NeatWindows
             Save(left);
             // An emptied list can give way to that of a widget. Undo would overwrite that one.
             if ((get() ?? "") != left) return;
-            before = was;
-            undoText.Text = "Removed " + who + ".";
+            OfferUndo("Removed " + who + ".", () => Save(was));
+        }
+
+        void OfferUndo(string words, Action how)
+        {
+            undone = how;
+            undoText.Text = words;
             undo.Visibility = Visibility.Visible;
         }
 
@@ -150,6 +163,7 @@ namespace NeatWindows
         {
             drawn = get() ?? "";
             rename = null;
+            undone = null;
             undo.Visibility = Visibility.Collapsed;
             rows.Children.Clear();
             List<string> items = Items();
@@ -160,6 +174,68 @@ namespace NeatWindows
             }
             if (items.Count == 0) rows.Children.Add(Faint("Nobody yet. Paste a message link below to add the first person."));
             count.Text = Discord.Chosen(drawn).Count + " of " + Most;
+            ShowLibrary();
+        }
+
+        // Everyone who was added before and is not in this list.
+        void ShowLibrary()
+        {
+            drawnLibrary = owner.Config.discordPeople;
+            library.Children.Clear();
+            var here = Discord.Chosen(drawn);
+            var others = Discord.Chosen(drawnLibrary).Where(p => here.All(h => h.Key != p.Key))
+                .OrderBy(p => p.Value.Length == 0).ThenBy(p => p.Value, StringComparer.CurrentCultureIgnoreCase).ToList();
+            library.Visibility = others.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (others.Count == 0) return;
+            library.Children.Add(new TextBlock { Text = "Your library", FontWeight = FontWeights.SemiBold });
+            TextBlock how = Faint(here.Count < Most ? "People you added before. Click one to add them again." : "People you added before. Discord allows ten at most, so remove someone first.");
+            how.Margin = new Thickness(0, 2, 0, 6);
+            library.Children.Add(how);
+            HashSet<string> used = owner.Config.DiscordChannels();
+            var all = new WrapPanel();
+            foreach (var p in others) all.Children.Add(Known(p.Key, p.Value, here.Count < Most, !used.Contains(p.Key)));
+            library.Children.Add(all);
+        }
+
+        UIElement Known(string channel, string who, bool room, bool forgettable)
+        {
+            string shown = who.Length > 0 ? who : "direct message " + channel;
+            var pair = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 6) };
+            Button put = Make("Add " + shown + " from library", "");
+            put.Content = new TextBlock { Text = "+  " + shown, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis };
+            put.ToolTip = "Add " + shown;
+            put.IsEnabled = room;
+            put.Click += delegate { Save(string.Join(", ", Items().Concat(new[] { Discord.Entry(channel, who) }).ToArray())); };
+            pair.Children.Add(put);
+            if (!forgettable) return pair;   // another list still has this person
+            Button forget = Cross("Forget " + shown);
+            forget.Margin = new Thickness(2, 0, 0, 0);
+            forget.Click += delegate
+            {
+                string was = owner.Config.discordPeople;
+                SetLibrary(string.Join(", ", Discord.Chosen(was).Where(c => c.Key != channel).Select(c => Discord.Entry(c.Key, c.Value)).ToArray()));
+                OfferUndo("Forgot " + shown + ".", () => SetLibrary(Discord.Remember(was, owner.Config.discordPeople, true)));
+            };
+            pair.Children.Add(forget);
+            return pair;
+        }
+
+        void SetLibrary(string people)
+        {
+            owner.Config.discordPeople = people;
+            owner.SaveSoon();
+            Show();
+            Check();
+        }
+
+        static Button Cross(string name)
+        {
+            Button b = Make(name, "\uE711");
+            b.FontFamily = new FontFamily("Segoe MDL2 Assets");
+            b.FontSize = 11;
+            b.Padding = new Thickness(9, 7, 9, 7);
+            b.ToolTip = name;
+            return b;
         }
 
         UIElement Person(string item, string channel, string who)
@@ -174,10 +250,7 @@ namespace NeatWindows
             DockPanel.SetDock(round, Dock.Left);
             row.Children.Add(round);
 
-            Button remove = Make("", "\uE711");
-            remove.FontFamily = new FontFamily("Segoe MDL2 Assets");
-            remove.FontSize = 11;
-            remove.Padding = new Thickness(9, 7, 9, 7);
+            Button remove = Cross("");
             remove.Margin = new Thickness(8, 0, 0, 0);
             DockPanel.SetDock(remove, Dock.Right);
             row.Children.Add(remove);
@@ -204,10 +277,11 @@ namespace NeatWindows
                 List<string> items = Items();
                 int at = items.FindIndex(i => { var c = Discord.Chosen(i); return c.Count > 0 && c[0].Key == channel; });
                 if (at < 0) return;
-                items[at] = Entry(channel, who);
-                set(string.Join(", ", items.ToArray()));
+                items[at] = Discord.Entry(channel, who);
+                Store(string.Join(", ", items.ToArray()));
                 drawn = get() ?? "";
-                before = null;
+                drawnLibrary = owner.Config.discordPeople;
+                undone = null;
                 undo.Visibility = Visibility.Collapsed;
                 label();
             };
@@ -288,7 +362,10 @@ namespace NeatWindows
         {
             if (Problem() != null) return false;
             List<string> items = Items();
-            items.Add(Entry(Discord.Chosen("x = " + link.Text.Trim())[0].Key, Clean(name.Text)));
+            string channel = Discord.Chosen("x = " + link.Text.Trim())[0].Key, who = Clean(name.Text);
+            // Somebody from the library, whose name is known.
+            if (who.Length == 0) who = Discord.Chosen(owner.Config.discordPeople).Where(c => c.Key == channel).Select(c => c.Value).FirstOrDefault() ?? "";
+            items.Add(Discord.Entry(channel, who));
             link.Text = name.Text = "";
             Save(string.Join(", ", items.ToArray()));
             return true;

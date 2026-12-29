@@ -60,6 +60,15 @@ namespace NeatWindows
         public List<Widget> widgets { get; set; }
         public List<Widget> presets { get; set; }     // the user's own, each with a name
         public NotificationOptions notifications { get; set; }
+        public string discordPeople { get; set; }    // everyone ever added to a list of Discord people, to choose from again
+
+        // Each list of Discord people that is in use: of the widgets, and of the dots.
+        IEnumerable<string> DiscordLists()
+        {
+            return widgets.Where(w => w.kind == "discord").Select(w => w.Get("people") ?? "").Concat(new[] { notifications.people ?? "" });
+        }
+
+        public HashSet<string> DiscordChannels() { return new HashSet<string>(DiscordLists().SelectMany(l => Discord.Chosen(l)).Select(c => c.Key)); }
 
         public Config() { doubleClick = typeToSearch = updates = true; }   // on unless the file says otherwise
 
@@ -91,6 +100,7 @@ namespace NeatWindows
             if (c.presets == null) c.presets = new List<Widget>();
             c.presets.RemoveAll(w => w == null);
             foreach (Widget w in c.presets) w.Check();
+            foreach (string list in c.DiscordLists()) c.discordPeople = Discord.Remember(c.discordPeople, list, false);
             c.hidden.RemoveAll(h => string.IsNullOrWhiteSpace(h));
             foreach (string blank in c.ids.Keys.Where(string.IsNullOrWhiteSpace).ToList()) c.ids.Remove(blank);
             var seen = new HashSet<string>();
@@ -169,6 +179,7 @@ namespace NeatWindows
             b.Append("  \"look\": " + js.Serialize((look ?? new Look()).Check()) + ",\r\n");
             b.Append("  \"taskbar\": " + js.Serialize((taskbar ?? new TaskbarOptions()).Check()) + ",\r\n");
             b.Append("  \"notifications\": " + js.Serialize((notifications ?? new NotificationOptions()).Check()) + ",\r\n");
+            b.Append("  \"discordPeople\": " + js.Serialize(discordPeople ?? "") + ",\r\n");
             b.Append("  \"hidden\": " + js.Serialize(hidden) + ",\r\n");
             b.Append("  \"ids\": " + js.Serialize(ids ?? new Dictionary<string, string>()) + ",\r\n");
             b.Append("  \"widgets\": [\r\n");

@@ -239,7 +239,7 @@ namespace NeatWindows
         void People()
         {
             Say("In the Discord app, open a direct message with the person. Right-click any message in it and choose Copy Message Link. Then click Paste here.");
-            list = Put(new DiscordPeople(people, setPeople, null, false));
+            list = Put(new DiscordPeople(owner, people, setPeople, null, false));
             list.Changed = () => next.IsEnabled = list.Ready;
             list.Changed();
             Shots("The menu of a message, in the Discord app.", "message-menu");

@@ -87,7 +87,7 @@ The Discord widget talks to the Discord app on this PC, so it also works with Do
 
 1. At https://discord.com/developers/applications, make a **New Application**. Under **OAuth2**, add the redirect `http://localhost`, turn on **Public Client** and save.
 2. Put its **Application ID** in the widget's settings.
-3. In the Discord app, open **User Settings** (the cogwheel), choose **Developer** and turn on **Developer Mode**. Then right-click a message in a person's DM and choose **Copy Message Link**. Under **People**, click **Paste**, give a name if you like and click **Add**. Names can be changed in the list later.
+3. In the Discord app, open **User Settings** (the cogwheel), choose **Developer** and turn on **Developer Mode**. Then right-click a message in a person's DM and choose **Copy Message Link**. Under **People**, click **Paste**, give a name if you like and click **Add**. Names can be changed in the list later. Everyone you add stays in **Your library** under the list, so somebody you removed is added again with one click. The cross beside a name takes it out of the library.
 4. Click **Sign in** on the widget and approve in Discord.
 
 It counts what arrives while NeatWindows runs: Discord does not say what was already unread, or what you read in Discord. A count goes away when you click the row, reply, or join the call. Discord allows up to 10 channels for an application like this. The sign-in is saved encrypted in `%LOCALAPPDATA%\NeatWindows\discord.token`; delete that file to sign out. Messages are not saved.
