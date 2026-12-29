@@ -1,6 +1,7 @@
 // The notifications of other programs, read from Windows' own list of them, and the switch that keeps
 // Windows from showing their banners. The banners are turned off per program in the registry, which
 // leaves the notifications in the list; what was there before is remembered, to put back.
+// Their sounds are turned off with one value for all programs, remembered the same way.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -22,6 +23,7 @@ namespace NeatWindows
     {
         const string Settings = @"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
         const string Banner = "ShowBanner";
+        const string Sound = "NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND";   // "Allow notifications to play sounds"
 
         static T Wait<T>(IAsyncOperation<T> call)
         {
@@ -63,13 +65,26 @@ namespace NeatWindows
             return notes;
         }
 
+        // The IDs of the programs Windows knows of: each has a key with its settings. An ID can be a path, such as
+        // {a folder}\Program\Program.exe, and then its key lies deeper. The keys on the way there belong to no program.
+        static IEnumerable<string> Known(RegistryKey under, string way = "")
+        {
+            foreach (string name in under.GetSubKeyNames())
+                using (RegistryKey key = under.OpenSubKey(name))
+                {
+                    if (key == null) continue;
+                    if (key.SubKeyCount == 0 || key.GetValueNames().Any(v => v != Banner)) yield return way + name;
+                    foreach (string id in Known(key, way + name + "\\")) yield return id;
+                }
+        }
+
         // Turns the banners off for every program Windows knows of, and these. before gets what each
         // had, -1 for nothing. True if something new went into it, so that it has to be saved.
         public static bool Hide(IDictionary<string, int> before, IEnumerable<string> more, Action save)
         {
             using (RegistryKey all = Registry.CurrentUser.CreateSubKey(Settings))
             {
-                var apps = all.GetSubKeyNames().Concat(more.Where(a => a.Length > 0))
+                var apps = Known(all).Concat(more.Where(a => a.Length > 0))
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 var fresh = apps.Where(a => !before.ContainsKey(a)).ToList();
                 foreach (string app in fresh)
@@ -84,6 +99,32 @@ namespace NeatWindows
                         if (!0.Equals(key.GetValue(Banner))) key.SetValue(Banner, 0, RegistryValueKind.DWord);
                 return fresh.Count > 0;
             }
+        }
+
+        public static void Mute(NotificationOptions o, Action save)
+        {
+            using (RegistryKey all = Registry.CurrentUser.CreateSubKey(Settings))
+            {
+                object value = all.GetValue(Sound);
+                if (o.soundBefore == null)
+                {
+                    o.soundBefore = value is int ? (int)value : -1;
+                    save();   // before changing it, as for the banners
+                }
+                if (!0.Equals(value)) all.SetValue(Sound, 0, RegistryValueKind.DWord);
+            }
+        }
+
+        public static void Unmute(NotificationOptions o)
+        {
+            if (o.soundBefore == null) return;
+            using (RegistryKey all = Registry.CurrentUser.OpenSubKey(Settings, true))
+                if (all != null)
+                {
+                    if (o.soundBefore < 0) all.DeleteValue(Sound, false);
+                    else all.SetValue(Sound, o.soundBefore.Value, RegistryValueKind.DWord);
+                }
+            o.soundBefore = null;
         }
 
         public static void Restore(IDictionary<string, int> before)

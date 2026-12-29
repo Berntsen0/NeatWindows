@@ -49,6 +49,7 @@ New widgets are always shown. Change it in the widget's right-click menu under *
 | Media controls | Previous, play or pause, next, volume | Volume slider |
 | Spotify | The song Spotify plays, its cover, previous, play or pause, next. Click the bar to jump, the cover to open Spotify | Small or large cover, progress bar |
 | Discord | Unread messages and calls, only from the people you name. Click one to open Discord and take it off the widget | Application ID, people, message text |
+| AI assistant | A chat with your own AI, the same one as in its window. See [below](#ai-assistant) | Text size |
 | Script | Runs a script of yours and shows what it writes | Script, title, how often, text size, even-width letters |
 | Text file | Shows a text file and follows its changes | File, start or end, lines, text size, even-width letters |
 
@@ -58,7 +59,7 @@ The world clock knows: Amsterdam, Anchorage, Athens, Auckland, Bangkok, Beijing,
 
 ## Presets
 
-Digital clock, Big clock, Analog clock, World clocks, Today, Month calendar, Week calendar, New Year countdown, Five minute timer, Work timer, Stopwatch, Greeting, Weather now, Weather forecast, Performance, Whole computer, Network speed, Sticky note, Plain note, To-do list, Shopping list, Quick launch, Icon dock, Photo frame, Media controls, Spotify, Spotify cover, Discord, Script output, Log viewer, Text on the desktop.
+Digital clock, Big clock, Analog clock, World clocks, Today, Month calendar, Week calendar, New Year countdown, Five minute timer, Work timer, Stopwatch, Greeting, Weather now, Weather forecast, Performance, Whole computer, Network speed, Sticky note, Plain note, To-do list, Shopping list, Quick launch, Icon dock, Photo frame, Media controls, Spotify, Spotify cover, Discord, AI assistant, Script output, Log viewer, Text on the desktop.
 
 **Your own presets:** set up a widget the way you like, then choose **Save as preset** in its settings. It appears under **Add widgets, Your presets**. What is written in a note or to-do list is not part of a preset. The apps of a launcher are.
 
@@ -77,9 +78,62 @@ Get-Process | Sort-Object CPU -Descending | Select-Object -First 5 Name, CPU | F
 
 For something that another program already writes to a file, such as a log, use the **Text file** widget.
 
+## AI assistant
+
+A chat with an AI of your own. Connect it once in **Settings > AI assistant**:
+
+1. Choose the AI. **Claude Code, Codex, Gemini CLI** and **Antigravity CLI** are programs that use your own account with them: install one, then click **Sign in**. The **APIs** need a key from their website, which can cost money for each question. **Ollama** runs on your own PC. **Another API** is for any address that works like OpenAI's.
+2. Choose the **chat model**, or leave it empty for the usual one.
+3. Click **Test**.
+
+Then open it as a widget, with a hotkey, from the menu of the icon by the clock, or with **Open** on that page. Except for the widget, that opens a small box: ask, and the answer comes in the same box. You choose its place, width and text size in the settings. Click the box or the answer for the whole chat. Esc closes either one. The small box also closes by itself when you go elsewhere, after you had time to read the answer. The whole chat stays open; drag it by any empty place, and resize it at its edges. **Background** in the settings makes both solid, clear or blurred.
+
+The widget and the window show the same conversation, which lasts until **New chat** or until NeatWindows exits. Enter sends, Shift+Enter starts a new line. If you send something while it still works, it stops and does that instead. Closing the window does not stop the AI; the stop button does, together with the commands it had started.
+
+**Full access** is off at first. The AI can then read files and look things up, but not change anything. With it on, it can run commands, download, install, update and repair things with your rights. It is told to ask before it deletes something, but an AI can make mistakes, and a web page or file that it reads can try to mislead it. Keep a backup of what matters.
+
+**Hotkeys.** The chat and the voice each have their own. Any keys work: one key alone, Ctrl + Win, two letters, or a middle or side button of the mouse. If Windows cannot keep them for NeatWindows, the program in front gets them too, and the settings say so.
+
+**Talking without the chat.** Press the voice keys and speak. It answers aloud, sentence by sentence while the answer still comes in, in the language you spoke. If it asks you something, it listens again; with **Keep listening** it always does.
+
+| Press | While | Does |
+| --- | --- | --- |
+| Voice keys | nothing happens | Listens |
+| Voice keys | it listens or writes down what you said | Stops that, and nothing is sent |
+| Voice keys | it works or talks | Listens to something new, and does that instead |
+| Esc twice within a second | always | Stops everything |
+
+**The small text** shows the newest messages over other programs meanwhile, and what is heard. When you begin with something new, the last question and answer go from it; the AI still knows them, and they are in the chat. Clicks go through it. You choose its place, width, text size, background, how many messages, and how long it stays, or turn it off. If a game in full screen hides that monitor, the text, the glow and the small box use another one, if you have it. While it listens, a glow lies around the screen, and a violet one while it talks. That can be turned off too.
+
+**Voices.** Choose one of Windows, or download ten natural ones (154 MB, once). They are the free [Supertonic 3](https://github.com/supertone-inc/supertonic), run on your PC, and speak English, Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. For other languages a voice of Windows is used. They need about 350 MB of memory while you talk, and let go of it three minutes later.
+
+**Norwegian voices** are chosen apart, because the ten above do not speak it. While Norwegian is chosen under **What you say**, the settings show only these. Windows has one. There are two downloads with more:
+
+| Download | Voices | Needs |
+| --- | --- | --- |
+| **Norwegian voices** (1187 MB) | Four women and four men, by the free [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) | A graphics card with about 3 GB of free memory. The first word takes a few seconds, on an older card longer |
+| **Small Norwegian voices** (152 MB) | Two men, by the free [Piper](https://github.com/rhasspy/piper). Its part that knows how words sound, eSpeak NG, has the GPL licence | Nothing: they answer at once on any PC |
+
+If the graphics card has no room or is too slow, for example because of a game, a small voice reads the answer, or the one of Windows. The voices of Chatterbox are no real people: another program made them up from a description. They now and then say a word wrong, most often an English name.
+
+**Listening** is done by Windows at first: turn on online speech recognition in its privacy settings for the best result. Which languages work depends on the speech languages installed in Windows.
+
+**English and Norwegian** are understood much better without Windows. Under **What you say**, download the one that you speak:
+
+| Download | What it is |
+| --- | --- |
+| **English** (829 MB, or 765 MB if you have the other) | [Whisper](https://github.com/openai/whisper) large turbo by OpenAI, and a smaller one for PCs without a good graphics card |
+| **Norwegian** (604 MB, or 540 MB if you have the other) | [Whisper as the National Library of Norway trained it](https://huggingface.co/NbAiLab/nb-whisper-medium) |
+
+They run on your PC, so the sound is not sent anywhere. After you stop talking the words are there in less than a second with a good graphics card, and in a few seconds without one. The very first time can take half a minute. It listens for the language that you chose: with Norwegian chosen, English is written down in Norwegian. Names are written as they sound, which your AI is told. A video that plays in the room does no harm if it is clearly quieter than you. It needs about 1 GB of memory while you talk, and lets go of it three minutes later.
+
+In the chat, what you say is written in the box and waits for Enter, unless **Send what I say** is on.
+
+**How it answers** is in a text file, [AGENTS.md](assistant/AGENTS.md): short, simple things at once, and what it has to ask first. **Edit** in the settings makes your own copy of it, **Standard** goes back. **Thinking** set to **Quick** gives answers sooner.
+
 ## What leaves your PC
 
-The weather widget and the quick panel send the city name to open-meteo.com, every 15 minutes at most, or every 2 minutes after a failure. Nothing else in NeatWindows uses the network. A script of yours may.
+The weather widget and the quick panel send the city name to open-meteo.com, every 15 minutes at most, or every 2 minutes after a failure. The Discord widget uses the internet to sign in, and a script of yours may use it too. The AI assistant sends what you ask, and what it reads to answer, to the AI you chose. What NeatWindows itself uses it for is in the [README](README.md#what-it-does-to-your-pc).
 
 The Spotify widget asks Windows what Spotify is playing. It needs no sign-in and sends nothing. It reads the Spotify app, not Spotify in a web browser, and needs Windows 10 version 1809 or later.
 
@@ -87,7 +141,7 @@ The Discord widget talks to the Discord app on this PC, so it also works with Do
 
 1. At https://discord.com/developers/applications, make a **New Application**. Under **OAuth2**, add the redirect `http://localhost`, turn on **Public Client** and save.
 2. Put its **Application ID** in the widget's settings.
-3. In the Discord app, open **User Settings** (the cogwheel), choose **Developer** and turn on **Developer Mode**. Then right-click a message in a person's DM and choose **Copy Message Link**. Write `Name = link` under **People**, with commas between several.
+3. In the Discord app, open **User Settings** (the cogwheel), choose **Developer** and turn on **Developer Mode**. Then right-click a message in a person's DM and choose **Copy Message Link**. Under **People**, click **Paste**, give a name if you like and click **Add**. Names can be changed in the list later. Everyone you add stays in **Your library** under the list, so somebody you removed is added again with one click. The cross beside a name takes it out of the library.
 4. Click **Sign in** on the widget and approve in Discord.
 
 It counts what arrives while NeatWindows runs: Discord does not say what was already unread, or what you read in Discord. A count goes away when you click the row, reply, or join the call. Discord allows up to 10 channels for an application like this. The sign-in is saved encrypted in `%LOCALAPPDATA%\NeatWindows\discord.token`; delete that file to sign out. Messages are not saved.
@@ -107,7 +161,7 @@ Each entry of `widgets` has:
 | Name | Meaning | Default |
 | --- | --- | --- |
 | `id` | Any text, different for each widget | made for you |
-| `kind` | `clock`, `worldclock`, `date`, `calendar`, `countdown`, `timer`, `greeting`, `weather`, `system`, `note`, `todo`, `launcher`, `photos`, `media`, `spotify`, `discord`, `script` or `textfile` | |
+| `kind` | `clock`, `worldclock`, `date`, `calendar`, `countdown`, `timer`, `greeting`, `weather`, `system`, `note`, `todo`, `launcher`, `photos`, `media`, `spotify`, `discord`, `assistant`, `script` or `textfile` | |
 | `x`, `y` | Place on the desktop | |
 | `width`, `height` | Of a widget you resized, else 0 | 0 |
 | `show` | `always` or `folders` | `always` |

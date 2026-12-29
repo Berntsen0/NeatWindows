@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 namespace NeatWindows
 {
@@ -66,6 +67,7 @@ namespace NeatWindows
         {
             try
             {
+                games = null;
                 List<string> files = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
                 // GroupBy keeps first-seen order and OrderByDescending is stable, so a tie goes to the earlier file.
                 var best = files.Select(p => Safe(() => Category(p))).Where(c => c != null)
@@ -84,7 +86,7 @@ namespace NeatWindows
         }
 
         // Network paths are judged by their text only: touching them can hang for many seconds.
-        static bool Local(string path) { return !path.Replace('/', '\\').StartsWith(@"\\"); }
+        static bool Local(string path) { return !Network.Away(path); }
 
         static string Category(string path)
         {
@@ -140,10 +142,27 @@ namespace NeatWindows
                 found = Vendor(info.CompanyName + " | " + info.ProductName);
             }
             if (found != null) return found;
+            if (IsGame(path)) return "Games";
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + @"\";
             bool ownTool = path.StartsWith(windows, StringComparison.OrdinalIgnoreCase)
                 && !path.StartsWith(windows + @"Installer\", StringComparison.OrdinalIgnoreCase);
             return ownTool ? "Utilities" : null;
+        }
+
+        static HashSet<string> games;
+
+        // Windows keeps a list of the programs that it takes for games, wherever they are.
+        static bool IsGame(string path)
+        {
+            if (games == null)
+            {
+                games = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (RegistryKey all = Registry.CurrentUser.OpenSubKey(@"System\GameConfigStore\Children"))
+                    foreach (string name in all == null ? new string[0] : all.GetSubKeyNames())
+                        using (RegistryKey one = all.OpenSubKey(name))
+                            games.Add(one == null ? "" : one.GetValue("MatchedExeFullPath") as string ?? "");
+            }
+            return games.Contains(path);
         }
 
         static string Lookup(Dictionary<string, string> table, string key)

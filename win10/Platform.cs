@@ -31,6 +31,9 @@ namespace NeatWindows
 
         public static bool IsTrayOverflow(string cls) { return cls == "NotifyIconOverflowWindow"; }
 
+        // Does Windows forget where the user put the second icon of a program by the clock?
+        public static bool ForgetsIcons { get { return true; } }
+
         static string ClassOf(IntPtr h)
         {
             var name = new StringBuilder(64);

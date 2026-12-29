@@ -336,6 +336,7 @@ namespace NeatWindows
                     WindowsNotes.Restore(c.notifications.bannersBefore);
                     c.notifications.bannersBefore.Clear();
                 }
+                WindowsNotes.Unmute(c.notifications);
                 if (c.taskbar.lockedLayout != 0) KeyboardLock.Stop(c.taskbar.shortcutsBefore);
                 bool realIcons = c.realIcons;
                 c.realIcons = false;
@@ -386,6 +387,13 @@ namespace NeatWindows
             if (OthersRun()) return;
             string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NeatWindows");
             Delete(Path.Combine(data, "discord.token"));
+            Delete(Path.Combine(data, "ai.keys"));
+            Delete(Path.Combine(data, "AGENTS.md"));
+            Delete(Path.Combine(data, "AGENTS.old.md"));
+            foreach (Pack pack in new[] { VoicePack.Files, NorwegianVoice.Small, NorwegianVoice.Large, SpeechPack.Norwegian, SpeechPack.English })
+                try { pack.Remove(); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             DeleteIn(Path.Combine(data, "agents"), "*.txt");
             RemoveEmpty(Path.Combine(data, "agents"));
             RemoveEmpty(data);

@@ -60,5 +60,8 @@ namespace NeatWindows
         public static void RemoveTaskbarFiles() { ExplorerTaskbar.RemoveFiles(); }
 
         public static bool IsTrayOverflow(string cls) { return cls == "TopLevelWindowForOverflowXamlIsland"; }
+
+        // Does Windows forget where the user put the second icon of a program by the clock?
+        public static bool ForgetsIcons { get { return false; } }
     }
 }

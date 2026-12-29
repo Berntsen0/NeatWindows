@@ -22,9 +22,9 @@ Each kind has its own tune and volume. Under **Sounds**, pick from 14 tunes and 
 
 ## Discord
 
-Works with Do Not Disturb on, because it asks the Discord app itself, with your own application. See the Discord widget in [WIDGETS.md](WIDGETS.md) for how to set one up. The application ID and people are taken from that widget until you change them on the Notifications page.
+Works with Do Not Disturb on, because it asks the Discord app itself, with your own application. See the Discord widget in [WIDGETS.md](WIDGETS.md) for how to set one up. The application ID is taken from that widget until you change it on the Notifications page. The people are shared with the widget: a change in one place changes both. To have other people for the dots, click **Separate list**; remove everyone from it to share again.
 
-Only direct messages listed under **People** show, at most ten. Discord gives no way to listen to all of them.
+Only direct messages listed under **People** show, at most ten. Whoever you added before is in **Your library** there, to swap people with one click. Discord gives no way to listen to all of them.
 
 ## Claude Code
 
@@ -33,6 +33,10 @@ Claude Code reports through hooks in `%USERPROFILE%\.claude\settings.json`. Each
 ## Codex
 
 NeatWindows reads the logs in `%USERPROFILE%\.codex\sessions`. Nothing in Codex needs to be set up. Codex does not log its requests for approval, so those give no dot; its questions do.
+
+## Windows' notification sounds
+
+**Turn off Windows notification sounds** (under **Sounds**, off at first) silences the notifications of all programs, also while the dots are off. It is the same as **Allow notifications to play sounds** in Windows' own settings, and needs no administrator. The old value is kept in `config.json` and put back when the setting is turned off or NeatWindows exits. The tunes of the dots are still heard, and so are sounds that a program plays itself, such as Discord's, and other sounds of Windows, such as the one for an error.
 
 ## Windows' banners
 

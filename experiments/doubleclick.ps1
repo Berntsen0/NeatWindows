@@ -13,7 +13,7 @@ $work = Join-Path $env:TEMP 'neatwindows-doubleclick'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 $work = (New-Item -ItemType Directory $work).FullName; $cfg = "$work\config.json"
 $script:failed = 0
-function Check($what, $ok) { if (-not $ok) { $script:failed++; "      in front: $([Desk]::FrontClass())" }; "{0}  {1}" -f $(if ($ok) { "ok  " } else { "FAIL" }), $what }
+function Check($what, $ok) { if (-not $ok) { $script:failed++; "      in front: $([Desk]::Front())" }; "{0}  {1}" -f $(if ($ok) { "ok  " } else { "FAIL" }), $what }
 function To($x, $y) { [In]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 40 }
 function Btn($f) { [In]::mouse_event($f,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
 function Click { Btn 2; Btn 4 }
@@ -23,12 +23,12 @@ function Gone { Start-Sleep -Milliseconds 2200 }   # they stay for 1 s, then fad
 # F24, as the hotkey.
 function Hotkey { [In]::keybd_event(0x87,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [In]::keybd_event(0x87,0,2,[IntPtr]::Zero); Start-Sleep -Milliseconds 500 }
 function Write-Settings($extra) {
-  $c = @{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; realIcons=$false; folders=@(@{ name='zz NW one'; x=768; y=246; apps=@() }) } + $extra
+  $c = @{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; realIcons=$false; folders=@(@{ name='zz NW one'; x=$place.x; y=$place.y; apps=@() }) } + $extra
   [IO.File]::WriteAllText($cfg, ($c | ConvertTo-Json -Depth 5)); Start-Sleep -Milliseconds 1800
 }
-function Saved { (Get-Content $cfg -Raw | ConvertFrom-Json).doubleClick }
-$tx = 814; $ty = 290          # on the folder
-$x = 1200; $y = 500           # bare desktop
+function Saved { (Config).doubleClick }
+$place = Get-FreePlace; $tx = $place.px; $ty = $place.py   # on the folder
+$x, $y = foreach ($n in 1200, 500) { [int]($n * (Get-Scale)) }   # bare desktop
 Write-Settings @{}
 $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
 try {
@@ -49,13 +49,13 @@ try {
   Gone; Hotkey; Check 'the hotkey still works' (Shown)
   Gone
   # Time from the second press until the folder is drawn.
-  $ms = foreach ($n in 1..5) {
+  $ms = foreach ($n in 1..3) {
     To $x $y; Click; $before = [In]::Pixel($tx, $ty); $t = [Diagnostics.Stopwatch]::StartNew(); Btn 2
     while ([In]::Pixel($tx, $ty) -eq $before -and $t.ElapsedMilliseconds -lt 3000) { }
     $t.Elapsed.TotalMilliseconds; Btn 4; Gone }
   "delay until drawn, ms: $(($ms | ForEach-Object { '{0:0}' -f $_ }) -join ', ')"
   # How long a press is held up by the mouse hooks, on and off.
-  function HookTime { $all = foreach ($n in 1..20) { To $x $y; $t = [Diagnostics.Stopwatch]::StartNew(); [In]::mouse_event(2,0,0,0,[IntPtr]::Zero); $t.Elapsed.TotalMilliseconds; Btn 4; Start-Sleep -Milliseconds 600 }; ($all | Sort-Object)[10] }
+  function HookTime { $all = foreach ($n in 1..7) { To $x $y; $t = [Diagnostics.Stopwatch]::StartNew(); [In]::mouse_event(2,0,0,0,[IntPtr]::Zero); $t.Elapsed.TotalMilliseconds; Btn 4; Start-Sleep -Milliseconds 600 }; ($all | Sort-Object)[3] }
   "median press time, on: {0:0.00} ms" -f (HookTime)
   Write-Settings @{ doubleClick = $false }
   "median press time, off: {0:0.00} ms" -f (HookTime)
@@ -70,3 +70,4 @@ try {
   Restore-Windows
   "failed: $script:failed"
 }
+exit [int]($script:failed -gt 0)

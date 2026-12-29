@@ -1,12 +1,12 @@
-// Sharp icons for files, shortcuts and folders (C# 5).
-// Everything here runs on the calling (UI) thread. The calls that can block are the file system
-// ones on network paths (UNC or mapped drives): an unreachable server can stall Get for many
-// seconds, and that includes cache hits, because the last write time is checked every time.
+// Sharp icons and names for files, shortcuts and folders (C# 5).
+// Called on the window thread, and works there, except for what is on the network: that is looked at on another thread
+// (Network), and until then there is a letter in place of the icon.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
@@ -14,6 +14,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace NeatWindows
 {
@@ -23,11 +24,27 @@ namespace NeatWindows
         {
             public ImageSource Image;
             public List<string> Sources;    // files whose change makes the entry stale
-            public List<DateTime> Stamps;
+            public List<DateTime> Stamps;   // empty until they were looked at
+            public string Away;             // the file, or what a shortcut points to, is on the network
+            public int Asked;               // when that was last looked at, as Environment.TickCount
+        }
+
+        // What was found out about a file on the network.
+        class Known { public string Name; public bool Folder; }
+
+        // Something on the network is needed, on a thread that must not wait for it.
+        class AwayException : Exception
+        {
+            public readonly string File;
+            public AwayException(string file) { File = file; }
         }
 
         static readonly Dictionary<string, Dictionary<int, Entry>> cache =
             new Dictionary<string, Dictionary<int, Entry>>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, Known> known = new Dictionary<string, Known>(StringComparer.OrdinalIgnoreCase);
+
+        // The icon and name of a file on the network came in, or changed.
+        public static event Action<string> Loaded;
 
         // Sharp icon, frozen, premultiplied alpha, without the shortcut arrow. Cached. Never throws.
         // The bitmap is at most pixels square; it is smaller when the file has no larger icon.
@@ -36,22 +53,87 @@ namespace NeatWindows
             try
             {
                 if (path == null) path = "";
-                if (path.StartsWith(@"\\")) return Placeholder(path, pixels);   // an unreachable server would freeze the UI
                 pixels = Math.Max(8, Math.Min(256, pixels));
                 Dictionary<int, Entry> sizes;
                 if (!cache.TryGetValue(path, out sizes)) cache[path] = sizes = new Dictionary<int, Entry>();
                 Entry e;
-                if (sizes.TryGetValue(pixels, out e) && Fresh(e)) return e.Image;
-
-                e = new Entry { Sources = new List<string> { path }, Stamps = new List<DateTime>() };
-                try { e.Image = Load(path, pixels, e.Sources); }
-                catch (Exception) { e.Image = null; }
-                if (e.Image == null) e.Image = Placeholder(path, pixels);
-                foreach (string s in e.Sources) e.Stamps.Add(Stamp(s));
-                sizes[pixels] = e;
+                if (!sizes.TryGetValue(pixels, out e) || e.Away == null && !Fresh(e))
+                {
+                    // Of a file on the network, another size will do until this one is there.
+                    Entry other = sizes.Values.Where(o => o.Away != null && o.Stamps.Count > 0).OrderBy(o => o.Image.Width).LastOrDefault();
+                    sizes[pixels] = e = Make(path, pixels);
+                    if (e.Away != null && other != null) e.Image = other.Image;
+                }
+                if (e.Away != null) LookThere(path, pixels, e);
                 return e.Image;
             }
             catch (Exception) { return Placeholder(path, pixels); }
+        }
+
+        static Entry Make(string path, int pixels)
+        {
+            var e = new Entry { Sources = new List<string> { path }, Stamps = new List<DateTime>() };
+            try { e.Image = Load(path, pixels, e.Sources); }
+            catch (AwayException x) { e.Away = x.File; }
+            catch (Exception) { }
+            if (e.Image == null) e.Image = Placeholder(path, pixels);
+            if (e.Away == null) foreach (string s in e.Sources) e.Stamps.Add(Stamp(s));
+            return e;
+        }
+
+        // Loads an icon from the network, or again if it changed. At most every ten seconds; what is there now stays until then.
+        static void LookThere(string path, int pixels, Entry old)
+        {
+            int now = Environment.TickCount;
+            if (old.Asked != 0 && unchecked(now - old.Asked) < 10000) return;
+            old.Asked = now;
+            Dispatcher ui = Dispatcher.CurrentDispatcher;
+            Network.Do(old.Away, () =>
+            {
+                // On this thread the network may be waited for.
+                if (old.Stamps.Count > 0 && Fresh(old)) return;
+                Entry e = Make(path, pixels);
+                e.Away = old.Away;
+                e.Asked = now;
+                var found = new Known { Name = NameOf(path), Folder = Directory.Exists(path) };
+                ui.BeginInvoke(new Action(() =>
+                {
+                    Dictionary<int, Entry> sizes;
+                    if (!cache.TryGetValue(path, out sizes)) return;   // forgotten in the meantime
+                    sizes[pixels] = e;
+                    if (Network.Away(path)) known[path] = found;
+                    if (Loaded != null) Loaded(path);
+                }));
+            });
+        }
+
+        // Tries again to load the icons that have never been reached.
+        public static void LookAgain()
+        {
+            foreach (var sizes in cache.ToList())
+                foreach (var one in sizes.Value.ToList())
+                    if (one.Value.Away != null && one.Value.Stamps.Count == 0) LookThere(sizes.Key, one.Key, one.Value);
+        }
+
+        // Is the file, or what a shortcut points to, on the network? Of a shortcut that is known once its icon was asked for.
+        public static bool Away(string path)
+        {
+            Dictionary<int, Entry> sizes;
+            return Network.Away(path) || cache.TryGetValue(path, out sizes) && sizes.Values.Any(e => e.Away != null);
+        }
+
+        // When a file whose icon came in from the network was last changed, in ticks. 0 for any other file.
+        public static long Seen(string path)
+        {
+            Dictionary<int, Entry> sizes;
+            if (!cache.TryGetValue(path, out sizes)) return 0;
+            return sizes.Values.Where(e => e.Away != null).SelectMany(e => e.Stamps).Select(s => s.Ticks).DefaultIfEmpty(0).Max();
+        }
+
+        public static bool IsFolder(string path)
+        {
+            Known k;
+            return Network.Away(path) ? known.TryGetValue(path, out k) && k.Folder : Directory.Exists(path);
         }
 
         static readonly Dictionary<string, ImageSource> apps = new Dictionary<string, ImageSource>();
@@ -66,6 +148,39 @@ namespace NeatWindows
             return apps[pixels + id] = image ?? Placeholder(id, pixels);
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct KindInfo
+        {
+            public IntPtr Icon;
+            public int Index, Attributes;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string Type;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SHGetFileInfoW(string path, int attributes, ref KindInfo info, int size, int flags);
+
+        static readonly Dictionary<string, ImageSource> kinds = new Dictionary<string, ImageSource>();
+
+        // The icon of all files with this extension, or of folders for "\\". Looks at no file, so it never waits for a drive.
+        public static ImageSource OfKind(string kind)
+        {
+            ImageSource image;
+            if (kinds.TryGetValue(kind, out image)) return image;
+            var info = new KindInfo();
+            try
+            {
+                SHGetFileInfoW(kind == "\\" ? "folder" : "file" + kind, kind == "\\" ? 0x10 : 0x80, ref info, Marshal.SizeOf(info), 0x110 /* the icon, by name only */);
+                if (info.Icon != IntPtr.Zero)
+                {
+                    image = Imaging.CreateBitmapSourceFromHIcon(info.Icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    image.Freeze();
+                }
+            }
+            catch (Exception) { }
+            finally { if (info.Icon != IntPtr.Zero) DestroyIcon(info.Icon); }
+            return kinds[kind] = image ?? Placeholder("file" + kind, 32);
+        }
+
         // Name to show under an icon. Never throws.
         public static string NameOf(string path)
         {
@@ -75,11 +190,14 @@ namespace NeatWindows
                 string trimmed = path.TrimEnd('\\', '/');
                 string file = trimmed.Substring(trimmed.LastIndexOfAny(new char[] { '\\', '/' }) + 1);
                 if (file.Length == 0 || file.EndsWith(":")) return path;
-                if (Directory.Exists(path)) return file;
+                bool away = Network.Away(path);
+                Known k;
+                if (away && known.TryGetValue(path, out k)) return k.Name;
+                if (!away && Directory.Exists(path)) return file;
                 string ext = Extension(file);
                 if (ext != ".lnk" && ext != ".url" && ext != ".exe") return file;
                 string bare = file.Substring(0, file.Length - ext.Length);
-                if (ext == ".exe" && File.Exists(path))
+                if (ext == ".exe" && !away && File.Exists(path))
                 {
                     try
                     {
@@ -127,12 +245,16 @@ namespace NeatWindows
             catch (Exception) { return DateTime.MinValue; }
         }
 
+        // Call before looking at a file that can be anywhere.
+        static void Reach(string file) { if (Network.Away(file)) throw new AwayException(file); }
+
         // ---- choosing where the picture comes from ----
 
         static BitmapSource Load(string path, int pixels, List<string> sources)
         {
             if (path.Length == 0) return null;
             path = Path.GetFullPath(path);
+            Reach(path);
             bool folder = Directory.Exists(path);
             if (!folder && !File.Exists(path)) return null;
             if (!folder)
@@ -180,7 +302,7 @@ namespace NeatWindows
                 }
                 catch (Exception) { }   // damaged shortcut: the shell may still know it
 
-                if (!string.IsNullOrEmpty(target)) sources.Add(target);
+                if (!string.IsNullOrEmpty(target)) { Reach(target); sources.Add(target); }
 
                 // 1. The shortcut's own icon. An index without a file refers to the target.
                 string own = string.IsNullOrEmpty(iconFile) ? (index != 0 ? target : null) : Expand(iconFile);
@@ -253,6 +375,7 @@ namespace NeatWindows
 
         static BitmapSource FromLocation(string file, int index, int pixels, List<string> sources)
         {
+            Reach(file);
             try
             {
                 if (!Path.IsPathRooted(file))

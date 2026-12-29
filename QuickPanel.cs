@@ -1,4 +1,4 @@
-// A small panel by the clock: weather, volume, network and keyboard language.
+// A small panel by the clock: weather, volume, network and keyboard language. And its icon there.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,10 +14,78 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace NeatWindows
 {
+    // The panel's icon by the clock. Windows 10 forgets the second icon of a program: one that the user dragged out of the hidden
+    // part is mostly back in there at the next start. An icon with a name of its own (a GUID) is remembered, and those of .NET
+    // cannot have one.
+    class PanelIcon : Forms.NativeWindow, IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Data
+        {
+            public int Size;
+            public IntPtr Window;
+            public int Id, Flags, Message;
+            public IntPtr Icon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text;
+            public int State, StateMask;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info;
+            public int Version;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string InfoTitle;
+            public int InfoFlags;
+            public Guid Name;
+            public IntPtr LargeIcon;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIcon(int what, ref Data data);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessage(string name);
+
+        const int Add = 0, Delete = 2, Mouse = 0x8001;
+        static readonly int TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
+
+        readonly System.Drawing.Icon icon = AppIcon.Panel(Forms.SystemInformation.SmallIconSize.Width);
+        readonly Action pressed;
+        Data data;
+
+        public PanelIcon(Action pressed)
+        {
+            this.pressed = pressed;
+            CreateHandle(new Forms.CreateParams());
+            data = new Data { Size = Marshal.SizeOf(typeof(Data)), Window = Handle, Id = 2, Flags = 1 | 2 | 4 /* MESSAGE, ICON, TIP */, Message = Mouse, Icon = icon.Handle, Text = "Quick panel" };
+            if (Platform.ForgetsIcons)
+            {
+                data.Flags |= 0x20;   // GUID
+                // Windows ties the name to the place of the program, so each copy gets another one.
+                using (var md5 = System.Security.Cryptography.MD5.Create())
+                    data.Name = new Guid(md5.ComputeHash(Encoding.UTF8.GetBytes(typeof(PanelIcon).Assembly.Location.ToLowerInvariant())));
+            }
+            Show();
+        }
+
+        void Show()
+        {
+            Shell_NotifyIcon(Delete, ref data);   // one that a killed copy left there: a name is only taken once
+            Shell_NotifyIcon(Add, ref data);
+        }
+
+        protected override void WndProc(ref Forms.Message m)
+        {
+            long what = m.LParam.ToInt64();
+            if (m.Msg == Mouse && (what == 0x202 || what == 0x205 || what == 0x208 /* a button of the mouse goes up */)) pressed();
+            if (m.Msg == TaskbarCreated) Show();   // Explorer was restarted
+            base.WndProc(ref m);
+        }
+
+        public void Dispose()
+        {
+            Shell_NotifyIcon(Delete, ref data);
+            DestroyHandle();
+        }
+    }
+
     class QuickPanel : Window
     {
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -41,7 +109,7 @@ namespace NeatWindows
             lastWindow = h;
         }
 
-        const double PanelWidth = 320, Edge = 24 /* room for the shadow */, Round = 30;
+        const double PanelWidth = 320, Edge = 24 /* room for the shadow */, Gap = 10 /* to the taskbar and the edge of the screen */, Round = 30;
         static readonly Brush White = Theme.Frozen(Colors.White);
         static readonly Brush Soft = Theme.Frozen(Color.FromArgb(170, 255, 255, 255));
         static readonly Brush Pane = Theme.Frozen(Color.FromArgb(30, 255, 255, 255));
@@ -55,6 +123,8 @@ namespace NeatWindows
         readonly StackPanel body = new StackPanel { Margin = new Thickness(14) };
         BitmapSource behind;          // the screen where the panel is, as it was just before it opened
         Rect captured;                // where that picture is, in WPF units
+        Rect room = Taskbar.Room(Forms.Screen.PrimaryScreen);
+        readonly DispatcherTimer follow = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(50) };
         long chosen;                  // the layout last picked here
         bool closing;
 
@@ -70,16 +140,15 @@ namespace NeatWindows
             Topmost = true;
             UseLayoutRounding = true;
             FontFamily = new FontFamily("Segoe UI");
-            Width = PanelWidth + 2 * Edge;
+            Width = Edge + PanelWidth + Gap;
             SizeToContent = SizeToContent.Height;
             Resources.MergedDictionaries.Add(styles);
             Native.HideFromAltTab(this);
 
-            Rect area = SystemParameters.WorkArea;
-            Left = area.Right - Width + Edge - 10;
-            Top = area.Bottom - 500;   // put right as soon as the height is known
-            captured = new Rect(area.Right - 10 - PanelWidth - Glass.Spill, area.Top,
-                PanelWidth + 2 * Glass.Spill, area.Height - 10 + Glass.Spill);
+            Left = room.Right - Width;
+            Top = room.Bottom - 500;   // put right as soon as the height is known
+            captured = new Rect(room.Right - Gap - PanelWidth - Glass.Spill, room.Top,
+                PanelWidth + 2 * Glass.Spill, room.Height - Gap + Glass.Spill);
             behind = Glass.Capture(captured);   // null when the screen is locked: plain dark glass
 
             CityWeather(owner.Config.taskbar.city);
@@ -87,7 +156,8 @@ namespace NeatWindows
             Network();
             Languages();
 
-            var root = new Grid { Margin = new Thickness(Edge) };
+            // No shadow on the taskbar: it would take the clicks there.
+            var root = new Grid { Margin = new Thickness(Edge, Edge, Gap, Gap) };
             root.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(Round), Background = Theme.Frozen(Color.FromRgb(30, 30, 36)),
@@ -97,26 +167,34 @@ namespace NeatWindows
             root.Children.Add(body);
             Content = root;
 
-            SizeChanged += delegate
+            SizeChanged += delegate { Settle(); };
+            // A taskbar that hides itself can still be coming up, or come up later. The panel goes out of its way, and does not
+            // go back when it leaves: that would move the panel under the mouse.
+            follow.Tick += delegate
             {
-                Top = area.Bottom - ActualHeight + Edge - 10;
-                PaintGlass(ActualHeight - 2 * Edge);
+                Rect now = Rect.Intersect(room, Taskbar.Room(Forms.Screen.PrimaryScreen));
+                if (now == room || now.IsEmpty) return;
+                room = now;
+                Settle();
             };
+            follow.Start();
             Loaded += delegate { BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))); };
-            // Only a click somewhere else closes it.
+            // Only going somewhere else closes it.
             Deactivated += delegate { Dismiss(); };
-            Closing += delegate { closing = true; };
+            Native.WhenLeft(this, Dismiss);
+            Closing += delegate { closing = true; follow.Stop(); };
             KeyDown += (s, e) => { if (e.Key == Key.Escape) Dismiss(); };
         }
 
-        void Dismiss() { if (!closing) Close(); }
+        public void Dismiss() { if (!closing) Close(); }
 
-        // ---- The glass
-
-        void PaintGlass(double height)
+        // In the corner by the clock.
+        void Settle()
         {
-            Rect area = SystemParameters.WorkArea;
-            var pane = new Rect(area.Right - 10 - PanelWidth, area.Bottom - 10 - height, PanelWidth, Math.Max(0, height));
+            Left = room.Right - Width;
+            Top = room.Bottom - ActualHeight;
+            double height = Math.Max(0, ActualHeight - Edge - Gap);
+            var pane = new Rect(room.Right - Gap - PanelWidth, room.Bottom - Gap - height, PanelWidth, height);
             Glass.Paint(glass, behind, captured, pane, Round, Color.FromArgb(105, 22, 24, 32));
         }
 

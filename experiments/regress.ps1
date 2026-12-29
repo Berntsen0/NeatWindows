@@ -28,10 +28,9 @@ $script:failed = 0
 function Check($what, $ok) {
   if ($ok -is [scriptblock]) { $try = $ok; $t = [Diagnostics.Stopwatch]::StartNew()
     do { try { $ok = & $try } catch { $ok = $false }; if (-not $ok) { Start-Sleep -Milliseconds 100 } } while (-not $ok -and $t.ElapsedMilliseconds -lt 8000) }
-  if (-not $ok) { $script:failed++; $what += " (in front: $([Desk]::FrontClass()))" }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
+  if (-not $ok) { $script:failed++; $what += " (in front: $([Desk]::Front()))" }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
 function Hidden($p) { [bool]((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::Hidden) }
 function Shown($p) { [bool]([DesktopView]::Icons() | Where-Object { $_.Path -eq $p }) }
-function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
 function WriteConfig($o) { [IO.File]::WriteAllText($cfg, ($o | ConvertTo-Json -Depth 6)) }
 function Key($vk, $up) { [In]::keybd_event($vk, 0, $(if ($up) { 2 } else { 0 }), [IntPtr]::Zero) }
 function Reveal { Key 0x87; Start-Sleep -Milliseconds 450; Key 0x87 $true }
@@ -44,6 +43,8 @@ function Dummy($p) { $s = (New-Object -ComObject WScript.Shell).CreateShortcut($
 $mine = @(Get-ChildItem $desk -Force -Filter *.lnk | Where-Object Name -notlike 'zz NW*' | ForEach-Object Name)
 
 $a = "$desk\zz NW a.lnk"; $b = "$desk\zz NW b.lnk"; $c = "$desk\zz NW c.lnk"; $p = "$public\zz NW public.lnk"
+# On an ordinary PC only an administrator can write there, and hiding it brings up a question: ask.ps1 tests that.
+$open = $true; try { [IO.File]::WriteAllText("$public\zz NW try.txt", ''); Remove-Item "$public\zz NW try.txt" } catch { $open = $false; $p = "$desk\zz NW public.lnk" }
 try {
   Show-Desktop
   Dummy $a; Dummy $b; Dummy $c; Dummy $p; Dummy "$desk\zz NW box.lnk"     # the last one is "the user's own" shortcut
@@ -54,7 +55,7 @@ try {
   Check 'folder gets a free name instead' { Test-Path "$desk\zz NW box (2).lnk" }
   Send "--folder `"zz NW box`" `"$a`" `"$b`" `"$c`" `"$p`""
   Check 'desktop files hidden' { (Hidden $a) -and (Hidden $b) -and (Hidden $c) }
-  Check 'Public Desktop file hidden' { Hidden $p }
+  if ($open) { Check 'Public Desktop file hidden' { Hidden $p } } else { 'SKIPPED  Public Desktop file hidden: not writable here, see ask.ps1' }
 
   Move-Item -LiteralPath $a "$work\elsewhere\moved.lnk" -Force
   Rename-Item -LiteralPath $b 'zz NW b2.lnk' -Force
@@ -121,6 +122,7 @@ try {
 } finally {
   Key 0x87 $true; Key 0x86 $true; Restore-Windows
   if ($app -and -not $app.HasExited) { Stop-App $app }
-  Get-ChildItem $desk, $public -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
+  Remove-FromDesktop @(Get-ChildItem $public -Force | Where-Object Name -like 'zz NW*' | ForEach-Object FullName); Remove-TestFiles
 }
 "$($script:failed) failed, $([int]$clock.Elapsed.TotalSeconds) s"
+exit [int]($script:failed -gt 0)

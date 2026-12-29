@@ -3,7 +3,9 @@
 // Windows 11 need another way: see win11\ExplorerTaskbar.cs.
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Runtime.InteropServices;
+using Forms = System.Windows.Forms;
 
 namespace NeatWindows
 {
@@ -38,6 +40,8 @@ namespace NeatWindows
         [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr window, ref Data data);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll")] static extern bool SendNotifyMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+        [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Box box);
 
         static bool changed;   // only undo what this copy did
 
@@ -60,6 +64,30 @@ namespace NeatWindows
                 Set(h, new Accent());
                 SendNotifyMessage(h, 0x031A /* WM_THEMECHANGED: the taskbar repaints as usual */, IntPtr.Zero, IntPtr.Zero);
             });
+        }
+
+        // Where our windows beside the taskbar can be on a monitor, in WPF units. Windows leaves a taskbar out of the work area,
+        // but not one that hides itself. This leaves out what is on screen of such a one now, or it would be covered.
+        public static System.Windows.Rect Room(Forms.Screen screen)
+        {
+            Rectangle all = screen.Bounds, work = screen.WorkingArea;
+            int left = work.Left, top = work.Top, right = work.Right, bottom = work.Bottom;
+            ForEach(h =>
+            {
+                Box b;
+                if (!GetWindowRect(h, out b)) return;
+                Rectangle bar = Rectangle.Intersect(all, Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom));
+                if (bar.Width <= 8 || bar.Height <= 8) return;   // on another monitor, or hidden: 2 pixels of it stay
+                if (bar.Width > bar.Height)
+                {
+                    if (bar.Top <= all.Top) top = Math.Max(top, bar.Bottom);
+                    else bottom = Math.Min(bottom, bar.Top);
+                }
+                else if (bar.Left <= all.Left) left = Math.Max(left, bar.Right);
+                else right = Math.Min(right, bar.Left);
+            });
+            double scale = Glass.Scale();
+            return new System.Windows.Rect(left / scale, top / scale, (right - left) / scale, (bottom - top) / scale);
         }
 
         static void ForEach(Action<IntPtr> act)

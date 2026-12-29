@@ -375,6 +375,14 @@ namespace NeatWindows
             if (PresentationSource.FromVisual(this) != null) KeepOnScreen();
         }
 
+        public Rect Box { get { return new Rect(Left, Top, Width, Height); } }
+
+        public void MoveTo(Point at)
+        {
+            Left = at.X;
+            Top = at.Y;
+        }
+
         // Pulls the tile back if its monitor is gone.
         public void KeepOnScreen()
         {
@@ -399,7 +407,7 @@ namespace NeatWindows
             if (IsLoaded && !IsVisible && !owner.Visible) WarmUp();
         }
 
-        void Open()
+        public void Open()
         {
             Point middle = PointToScreen(PictureMiddle(Theme.Look));
             owner.OpenView(Folder, new System.Drawing.Point((int)middle.X, (int)middle.Y));
@@ -407,6 +415,9 @@ namespace NeatWindows
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
+            // When the search closes, Windows can make this the active window of the program while the desktop is in front.
+            // It then does not see this click as a change, and gives no window the keyboard.
+            if (!IsKeyboardFocused) Focus();
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             if (ctrl && e.ClickCount == 1)
             {
@@ -476,6 +487,12 @@ namespace NeatWindows
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.Key == Key.Enter) Open();
+        }
+
+        // Typing at a folder searches them all, as at the desktop.
+        protected override void OnTextInput(TextCompositionEventArgs e)
+        {
+            if (owner.Config.typeToSearch && e.Text.Trim().Length > 0 && !char.IsControl(e.Text[0])) owner.OpenSearch(e.Text);
         }
 
         protected override void OnMouseEnter(MouseEventArgs e)

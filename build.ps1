@@ -28,12 +28,12 @@ try {
     # Windows' own descriptions of its media controls, for the Spotify widget.
     $md = "$env:WINDIR\System32\WinMetadata"
     & "$fw\csc.exe" /nologo /target:winexe /out:"$out" `
-        /r:"$fw\WPF\PresentationFramework.dll" /r:"$fw\WPF\PresentationCore.dll" /r:"$fw\WPF\WindowsBase.dll" `
-        /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Core.dll /r:System.Security.dll /r:Microsoft.CSharp.dll `
-        /r:"$md\Windows.Foundation.winmd" /r:"$md\Windows.Media.winmd" /r:"$md\Windows.Storage.winmd" /r:"$md\Windows.UI.winmd" /r:"$md\Windows.ApplicationModel.winmd" `
+        /r:"$fw\WPF\PresentationFramework.dll" /r:"$fw\WPF\PresentationCore.dll" /r:"$fw\WPF\WindowsBase.dll" /r:"$fw\WPF\System.Speech.dll" `
+        /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Core.dll /r:System.Security.dll /r:"$fw\System.IO.Compression.dll" /r:Microsoft.CSharp.dll `
+        /r:"$md\Windows.Foundation.winmd" /r:"$md\Windows.Media.winmd" /r:"$md\Windows.Storage.winmd" /r:"$md\Windows.UI.winmd" /r:"$md\Windows.ApplicationModel.winmd" /r:"$md\Windows.Globalization.winmd" `
         /r:"$fw\System.Runtime.dll" /r:"$fw\System.Runtime.InteropServices.WindowsRuntime.dll" `
-        $carried `
-        @(Get-ChildItem "$PSScriptRoot\pictures\*.png" | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" }) `
+        $carried "/resource:$PSScriptRoot\assistant\AGENTS.md,AGENTS.md" `
+        @(Get-ChildItem "$PSScriptRoot\pictures\*.png", "$PSScriptRoot\voices\*.wav" | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" }) `
         (Get-ChildItem "$PSScriptRoot\*.cs", "$PSScriptRoot\win$windows\*.cs").FullName
     exit $LASTEXITCODE
 } finally { if (Test-Path $work) { Remove-Item -Recurse -Force $work } }

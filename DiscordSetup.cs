@@ -91,20 +91,29 @@ namespace NeatWindows
             Content = root;
             next.Style = (Style)root.FindResource("Primary");
 
-            back.Click += delegate { step--; Draw(); };
+            back.Click += delegate { Keep(); step--; Draw(); };
             next.Click += delegate
             {
                 if (step == Titles.Length - 1) { Close(); return; }
+                Keep();
                 step++;
                 Draw();
             };
             // Someone who has done the first part is taken to where they got to.
-            if (ValidId(app())) step = Items().Count > 0 ? 7 : 5;
+            if (ValidId(app())) step = Discord.Chosen(people()).Count > 0 ? 7 : 5;
             watch.Tick += delegate { if (status != null) status(); };
             watch.Start();
             Closed += delegate { watch.Stop(); };
+            Closing += delegate { Keep(); };
+            // The list can be changed in the settings window meanwhile.
+            Activated += delegate { if (list != null) list.Refresh(); };
             Draw();
         }
+
+        DiscordPeople list;   // while its step shows
+
+        // A link that was pasted but not added yet counts too.
+        void Keep() { if (list != null) list.Commit(); }
 
         Action status;   // what the last step looks at again and again
 
@@ -120,6 +129,7 @@ namespace NeatWindows
         void Draw()
         {
             status = null;
+            list = null;
             body.Children.Clear();
             count.Text = "Step " + (step + 1) + " of " + Titles.Length;
             title.Text = Titles[step];
@@ -226,81 +236,13 @@ namespace NeatWindows
             Tip("Already on? Then just click Next.");
         }
 
-        // What is under People now, one "name = link" each.
-        List<string> Items()
-        {
-            return (people() ?? "").Split(new[] { ',', ';', '\n' }).Select(s => s.Trim()).Where(s => Discord.Chosen(s).Count > 0).ToList();
-        }
-
         void People()
         {
-            Say("In the Discord app, open a direct message with the person. Right-click any message in it and choose Copy Message Link. Then add them here.");
+            Say("In the Discord app, open a direct message with the person. Right-click any message in it and choose Copy Message Link. Then click Paste here.");
+            list = Put(new DiscordPeople(owner, people, setPeople, null, false));
+            list.Changed = () => next.IsEnabled = list.Ready;
+            list.Changed();
             Shots("The menu of a message, in the Discord app.", "message-menu");
-            var name = new TextBox();
-            AutomationProperties.SetName(name, "Person's name");
-            var link = new TextBox();
-            AutomationProperties.SetName(link, "Message link");
-            Put(Faint("Name, as you want it shown"));
-            Put(name);
-            Put(Faint("Message link (Ctrl + V)"));
-            Put(link);
-            Button add = Make("Add person", "Add person");
-            add.HorizontalAlignment = HorizontalAlignment.Left;
-            add.Margin = new Thickness(0, 8, 0, 0);
-            Put(add);
-            TextBlock verdict = Put(new TextBlock { TextWrapping = TextWrapping.Wrap });
-            var list = Put(new StackPanel());
-
-            Action<List<string>> save = null;
-            Action show = () =>
-            {
-                List<string> items = Items();
-                list.Children.Clear();
-                foreach (string each in items)
-                {
-                    string item = each;
-                    var chosen = Discord.Chosen(item)[0];
-                    string who = chosen.Value.Length > 0 ? chosen.Value : "Direct message " + chosen.Key;
-                    var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-                    Button remove = Make("Remove " + who, "Remove");
-                    remove.Click += delegate { save(Items().Where(i => i != item).ToList()); };
-                    DockPanel.SetDock(remove, Dock.Right);
-                    row.Children.Add(remove);
-                    row.Children.Add(new TextBlock { Text = "\u2713  " + who, VerticalAlignment = VerticalAlignment.Center });
-                    list.Children.Add(row);
-                }
-                next.IsEnabled = items.Count > 0;
-            };
-            save = items => { setPeople(string.Join(", ", items.ToArray())); show(); };
-            Func<string> problem = () =>
-            {
-                string text = link.Text.Trim();
-                if (text.Length == 0) return "";
-                var found = Discord.Chosen("x = " + text);
-                if (found.Count == 0)
-                    return text.Contains("/channels/") ? "That link is from a server. Copy it from a direct message."
-                        : "That is not a message link. It starts with https://discord.com/channels/@me/";
-                if (Items().Any(i => Discord.Chosen(i)[0].Key == found[0].Key)) return "This person is already in the list.";
-                return Items().Count >= 10 ? "Discord allows ten at most. Remove one first." : null;
-            };
-            Action check = () =>
-            {
-                string wrong = problem();
-                add.IsEnabled = wrong == null;
-                Verdict(verdict, wrong == null, wrong ?? "That link works. Click Add person.");
-                verdict.Visibility = wrong == "" ? Visibility.Collapsed : Visibility.Visible;
-            };
-            link.TextChanged += delegate { check(); };
-            add.Click += delegate
-            {
-                string who = Regex.Replace(name.Text, "[,;=\r\n]", " ").Trim(), where = link.Text.Trim();
-                List<string> items = Items();
-                items.Add(who.Length > 0 ? who + " = " + where : where);
-                name.Text = link.Text = "";
-                save(items);
-            };
-            check();
-            show();
             Tip("No Copy Message Link in your menu? Go back a step and turn on Developer Mode.");
         }
 
@@ -375,7 +317,7 @@ namespace NeatWindows
 
         static Brush Paint(string colour) { return Theme.Frozen((Color)ColorConverter.ConvertFromString(colour)); }
 
-        static Image Shot(string name)
+        internal static Image Shot(string name)
         {
             var picture = new BitmapImage();
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name + ".png"))

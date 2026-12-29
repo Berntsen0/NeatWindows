@@ -123,15 +123,26 @@ namespace NeatWindows
             public bool Ignore;       // a helper's own session
             public bool Checked;
             public string Where = "";
+            public DateTime Grew;     // when it last did, as far as was seen
         }
 
         static readonly Dictionary<string, Log> logs = new Dictionary<string, Log>(StringComparer.OrdinalIgnoreCase);
         static readonly Dictionary<string, AgentNote> Codex = new Dictionary<string, AgentNote>();
         static bool started;
+        static DateTime searched;     // when all folders were last gone through
 
-        // Looks at what Codex has written since the last time, and returns what is waiting from it.
+        // Looks at what Codex has written since the last time, and returns what is waiting from it. Going through
+        // every folder and opening every log takes longer the more there are, and this runs on the window thread
+        // every second. So that is done every ten seconds, and in between only the logs in use are followed.
         public static List<AgentNote> ReadCodex()
         {
+            DateTime now = DateTime.UtcNow;
+            if (now - searched < TimeSpan.FromSeconds(10) && now >= searched)
+            {
+                foreach (var log in logs.Where(l => now - l.Value.Grew < TimeSpan.FromMinutes(10)).ToList()) TryFollow(log.Key, log.Value, false);
+                return Codex.Values.ToList();
+            }
+            searched = now;
             string home = Environment.GetEnvironmentVariable("CODEX_HOME");
             if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
             string sessions = Path.Combine(home, "sessions");
@@ -144,16 +155,21 @@ namespace NeatWindows
                         bool known = logs.TryGetValue(file.FullName, out log);
                         // The listed size and time can be old while a file is open, so recent ones are all opened.
                         if (DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromDays(14)) continue;
-                        if (!known) logs[file.FullName] = log = new Log();
-                        try { Follow(file.FullName, log, !known && !started); }
-                        catch (IOException) { }
-                        catch (UnauthorizedAccessException) { }
+                        if (!known) logs[file.FullName] = log = new Log { Grew = file.LastWriteTimeUtc };
+                        TryFollow(file.FullName, log, !known && !started);
                     }
                 started = true;
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             return Codex.Values.ToList();
+        }
+
+        static void TryFollow(string path, Log log, bool old)
+        {
+            try { Follow(path, log, old); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         static void Follow(string path, Log log, bool old)
@@ -174,6 +190,7 @@ namespace NeatWindows
                 }
                 if (old) { log.Read = stream.Length; return; }   // from before NeatWindows started
                 if (stream.Length <= log.Read) return;
+                log.Grew = DateTime.UtcNow;
                 stream.Position = log.Read;
                 var bytes = new byte[Math.Min(stream.Length - log.Read, 8 * 1024 * 1024)];
                 int got = 0, n;
@@ -182,8 +199,8 @@ namespace NeatWindows
                 int end = Array.LastIndexOf(bytes, (byte)'\n', got - 1) + 1;
                 if (end == 0) { if (got >= 8 * 1024 * 1024) log.Read += got; return; }
                 log.Read += end;
-                if (log.Ignore) return;
                 string session = Path.GetFileNameWithoutExtension(path);
+                if (log.Ignore || ProgramTalker.IsOurs(session)) return;   // its answers show in our own assistant
                 foreach (string line in Encoding.UTF8.GetString(bytes, 0, end).Split('\n'))
                 {
                     // Cheap test first: most lines are long and of no interest.

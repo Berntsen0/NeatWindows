@@ -1,5 +1,7 @@
 // The empty desktop: telling where it is, our own right-click menu there, and the grid folders snap to.
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -17,7 +19,6 @@ namespace NeatWindows
     {
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-        [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref DesktopView.POINT p);
         [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint message, IntPtr wp, IntPtr lp, uint flags, uint ms, out IntPtr result);
         [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr process, IntPtr at, UIntPtr size, uint type, uint protect);
@@ -36,8 +37,7 @@ namespace NeatWindows
             if (under == IntPtr.Zero || list == IntPtr.Zero) return false;
             // With the desktop icons turned off, the list is hidden and its parent is hit.
             if (under != list) return FindWindowEx(under, IntPtr.Zero, "SysListView32", null) == list;
-            ScreenToClient(list, ref at);
-            lock (gate) return ItemAt(list, at) < 0;
+            lock (gate) return ItemAt(list, DesktopView.ToList(at)) < 0;
         }
 
         // LVM_HITTEST reads a structure in the memory of the program that owns the list, so it is put there.
@@ -111,7 +111,7 @@ namespace NeatWindows
     {
         delegate IntPtr HookProc(int code, IntPtr wp, IntPtr lp);
         [StructLayout(LayoutKind.Sequential)]
-        struct MouseInfo { public int x, y; public uint data, flags, time; public IntPtr extra; }
+        struct MouseInfo { public DesktopView.POINT at; public uint data, flags, time; public IntPtr extra; }
 
         [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int type, HookProc hook, IntPtr module, int thread);
         [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
@@ -155,7 +155,8 @@ namespace NeatWindows
                 {
                     bool swapped = Forms.SystemInformation.MouseButtonsSwapped;
                     int down = swapped ? 0x201 : 0x204, up = down + 1;
-                    int x = info.x, y = info.y;
+                    DesktopView.POINT at = DesktopView.FromReal(info.at);
+                    int x = at.x, y = at.y;
                     uint time = info.time;
                     bool primary = message == (swapped ? 0x204 : 0x201);
                     if (message == down)
@@ -216,6 +217,19 @@ namespace NeatWindows
             while (x + size.Width > area.Right && x - cell.Width >= area.Left) x -= cell.Width;
             while (y + size.Height > area.Bottom && y - cell.Height >= area.Top) y -= cell.Height;
             return new Point(x, y);
+        }
+
+        // Is a window somewhere else than its saved place? Windows rounds that to whole pixels.
+        public static bool Away(Window w, double x, double y)
+        {
+            return Math.Abs(w.Left - x) > 1 || Math.Abs(w.Top - y) > 1;
+        }
+
+        // Does it lie on one of these? Neighbours may touch.
+        public static bool Taken(Rect box, IEnumerable<Rect> placed)
+        {
+            box.Inflate(-1, -1);
+            return placed.Any(p => p.IntersectsWith(box));
         }
 
         // The free cell closest to a place; the snapped place itself if every cell is taken.

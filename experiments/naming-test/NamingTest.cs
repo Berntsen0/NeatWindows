@@ -8,6 +8,12 @@ using System.IO;
 using System.Linq;
 using NeatWindows;
 
+namespace NeatWindows
+{
+    // What Naming asks of Network.cs, which needs the whole program.
+    static class Network { public static bool Away(string path) { return path.StartsWith(@"\\") || path.StartsWith("//"); } }
+}
+
 static class NamingTest
 {
     static int failed, passed;
@@ -95,6 +101,13 @@ static class NamingTest
         Is("Games", "company name", Program1("zzz1.exe", "Electronic Arts", "Foo"));
         Is("Office", "product name", Program1("zzz2.exe", "Someone", "LibreOffice"));
         Is("Folder", "Microsoft alone says nothing", Program1("zzz3.exe", "Microsoft Corporation", "Foo"));
+        // Windows' own list of games, if this PC has one: a program on it that nothing else knows
+        using (var all = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"System\GameConfigStore\Children"))
+        {
+            var exes = all == null ? new string[0] : all.GetSubKeyNames().Select(n => { using (var key = all.OpenSubKey(n)) return key.GetValue("MatchedExeFullPath") as string; }).Where(x => x != null).ToArray();
+            Console.WriteLine("on Windows' list of games: " + exes.Length + ", named Games: " + exes.Count(x => Naming.Suggest(new[] { x }) == "Games"));
+            if (exes.Any(x => Naming.Suggest(new[] { x }) == "Folder")) { failed++; Console.WriteLine("FAIL a program on Windows' list of games gets no name"); } else passed++;
+        }
         // documents, directories
         Is("Documents", "documents", @"C:\nope\a.PDF", Put("b.docx", ""), Link("t.lnk", Put("c.txt", ""), ""));
         Is("Photos", "images", "a.jpg", "b.png");

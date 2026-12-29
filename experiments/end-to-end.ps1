@@ -55,18 +55,17 @@ function Put-Free($path) {
 }
 # Presses the button on a dummy. Icons that were still selected would be dragged along, so only when it is the only one.
 function Choose($at) { [In]::SetCursorPos($at.x, $at.y) | Out-Null; Start-Sleep -Milliseconds 150; Button 2; Button 4; Start-Sleep -Milliseconds 800 }
+function Assert-Only($path, $when) {
+  $is = [DesktopView]::OnlySelected(); if ($is -eq $path) { return }
+  Button 4; throw "not dragging: $when $(if ($is) { "only '$(Split-Path $is -Leaf)' is selected" } else { 'no icon or more than one is selected' }); in front: $([Desk]::Front())"
+}
 function Grab($path, $at) {
-  [In]::SetCursorPos($at.x, $at.y) | Out-Null; Start-Sleep -Milliseconds 150
-  if ([DesktopView]::OnlySelected() -ne $path) { throw 'other icons are selected; not dragging' }
-  Button 2; Start-Sleep -Milliseconds 60
-  if ([DesktopView]::OnlySelected() -ne $path) { Button 4; throw 'other icons are selected; not dragging' }
+  [In]::SetCursorPos($at.x, $at.y) | Out-Null; Start-Sleep -Milliseconds 150; Assert-Only $path 'before the button went down'
+  Button 2; Start-Sleep -Milliseconds 60; Assert-Only $path 'with the button down'
 }
 function Button($flags) { [In]::mouse_event($flags,0,0,0,0) }
-# The program may be replacing the file at this instant.
-function Config { foreach ($n in 1..20) { try { return Get-Content $cfg -Raw | ConvertFrom-Json } catch { if ($n -eq 20) { throw }; Start-Sleep -Milliseconds 50 } } }
 
 $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
-$shell = New-Object -ComObject Shell.Application; $minimized = $false
 try {
   Show-Icons
   # Until it has started: dragging before that drops the icon on the desktop. A second start waits for its answer.
@@ -74,13 +73,14 @@ try {
   Start-Process $exe -ArgumentList "`"$cfg`" --folder none" -Wait
   "ready after $($start.ElapsedMilliseconds) ms"; Start-Sleep -Milliseconds 500
   WaitFor { Find $dummy } | Out-Null
-  $shell.MinimizeAll(); $minimized = $true; Start-Sleep 1
-  # Drop target: the folder at 600,500.
+  Show-Desktop; Start-Sleep -Milliseconds 500
+  # Drop target: the folder at 600,500 in config.json.
+  $scale = Get-Scale; $target = @([int](646 * $scale), [int](542 * $scale))
   $from = Put-Free $dummy; Choose $from
   Hold; Start-Sleep -Milliseconds 200
   Grab $dummy $from
   # Slower than the time after which folders hide, to see that they stay while something is dragged.
-  foreach ($n in 1..30) { [In]::SetCursorPos([int]($from.x + (646-$from.x)*$n/30), [int]($from.y + (542-$from.y)*$n/30)) | Out-Null; Start-Sleep -Milliseconds 100 }
+  foreach ($n in 1..30) { [In]::SetCursorPos([int]($from.x + ($target[0]-$from.x)*$n/30), [int]($from.y + ($target[1]-$from.y)*$n/30)) | Out-Null; Start-Sleep -Milliseconds 100 }
   Start-Sleep -Milliseconds 300; Button 4
   "drop took effect after $(WaitFor { (Config).folders[0].apps -contains $dummy }) ms"
   $good = (Config).folders[0].apps -contains $dummy -and (Hidden $dummy) -and (Test-Path -LiteralPath $dummy)
@@ -110,8 +110,8 @@ try {
 } finally {
   Button 4; Stop-App $app
   Start-Process $exe -ArgumentList "`"$cfg`" --restore" -Wait   # also after a failure
-  foreach ($f in $dummy, $folder, $second) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
-  if ($minimized) { $shell.UndoMinimizeALL() }
+  Remove-TestFiles
+  Restore-Windows
   Restore-Icons
 }
 if (-not $good) { exit 1 }

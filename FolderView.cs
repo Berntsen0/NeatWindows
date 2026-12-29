@@ -781,10 +781,17 @@ namespace NeatWindows
             LoadIcons();
         }
 
-        // After files moved or were renamed behind our back.
-        void Sync()
+        // After files were added, moved or renamed behind our back.
+        public void Sync()
         {
             if (!closing && mode == Drags.None && !cells.Select(c => c.App).SequenceEqual(folder.apps)) Fill();
+        }
+
+        // The icon and name of a file on the network came in.
+        public void IconLoaded(string path)
+        {
+            foreach (Cell c in cells.Where(c => c.App == path && !c.IsRenaming)) c.SetApp(path);
+            LoadIcons();
         }
 
         // Icons are slow the first time, so they come after the window, a few at a time.
@@ -1080,7 +1087,8 @@ namespace NeatWindows
                 Move(c, left + i % columns * w, i / columns * cellH, animate);
             }
             content.Height = (shown.Count + columns - 1) / columns * cellH;
-            empty.Text = cells.Count == 0 ? "No apps yet. Press + or drop files here." : "Nothing found";
+            empty.Text = text.Trim().Length > 0 ? "Not in this folder. Press Enter to search everywhere."
+                : cells.Count == 0 ? "No apps yet. Press + or drop files here." : "Nothing found";
             empty.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             int all = cells.Count + (mode == Drags.Drag && CanReorder ? group.Count : 0);
             count.Text = text.Length > 0 ? shown.Count + " of " + all : all == 1 ? "1 item" : all + " items";
@@ -1413,7 +1421,8 @@ namespace NeatWindows
             {
                 List<Cell> chosen = Chosen();
                 if (chosen.Count == 0 && search.Text.Length > 0) chosen = shown.Take(1).ToList();
-                Launch(chosen);
+                if (chosen.Count == 0 && search.Text.Trim().Length > 0) owner.OpenSearch(search.Text);   // this one closes by itself
+                else Launch(chosen);
             }
             else if (e.Key == Key.Right) Step(1);
             else if (e.Key == Key.Left) Step(-1);
@@ -1778,7 +1787,7 @@ namespace NeatWindows
             {
                 try
                 {
-                    if (!app.StartsWith(@"\\") && System.IO.Directory.Exists(app)) return "Folder";
+                    if (Icons.IsFolder(app)) return "Folder";
                     string ext = System.IO.Path.GetExtension(app).ToLowerInvariant();
                     if (ext == ".exe") return "App";
                     if (ext == ".lnk") return "Shortcut";

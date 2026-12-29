@@ -22,7 +22,7 @@ using Forms = System.Windows.Forms;
 
 namespace NeatWindows
 {
-    // One line of the list: a heading, an app, a folder, or Expand/Collapse.
+    // One line of the list: a heading, an app, a folder, or Expand/Collapse. The search window uses it too.
     public class StartRow : INotifyPropertyChanged
     {
         internal StartApp App;
@@ -34,12 +34,16 @@ namespace NeatWindows
         public bool Heading { get { return App == null && !More; } }
         public Thickness Indent { get { return new Thickness(14 * Depth, 0, 0, 0); } }
         public Visibility IconShown { get { return App == null ? Visibility.Collapsed : Visibility.Visible; } }
+        public string Where { get { return App == null ? "" : App.Place != null ? Shorten(App.Place) : App.Folder == null ? "" : App.Folder.name; } }
+        public double WhereWidth { get { return App != null && App.Place != null ? 250 : 130; } }
+        public override string ToString() { return Name; }   // what a screen reader says
 
         public ImageSource Icon
         {
             get
             {
                 if (App == null) return null;
+                if (App.Kind != null) return Icons.OfKind(App.Kind);
                 int pixels = (int)Math.Round(24 * Glass.Scale());
                 return App.Store ? Icons.OfApp(App.Path, pixels) : Icons.Get(App.Path, pixels);
             }
@@ -52,6 +56,14 @@ namespace NeatWindows
                 if (More) return Open ? "\uE70E" : "\uE70D";
                 return App == null || App.Children == null ? "" : Open ? "\uE70E" : "\uE70D";
             }
+        }
+
+        // The end of a path says more than its middle.
+        static string Shorten(string path)
+        {
+            const int Most = 38;
+            if (path.Length > 3) path = path.TrimEnd('\\');
+            return path.Length <= Most ? path : path.Substring(0, 3) + "\u2026" + path.Substring(path.Length - Most + 4);
         }
 
         internal void Flip(bool open)
@@ -69,15 +81,8 @@ namespace NeatWindows
         struct Data { public int Attribute; public IntPtr Value; public int Size; }
 
         [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr window, ref Data data);
-        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll")] static extern bool LockWorkStation();
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr id);
-        [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool on);
-        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-        [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
-        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Box box);
 
         public static readonly string[] Styles = { "normal", "clear", "blur", "glass" };
         const double MenuWidth = 320, MenuHeight = 640, Edge = 24 /* room for the glass' shadow */, Gap = 8, Round = 24, Rail = 48;
@@ -89,15 +94,19 @@ namespace NeatWindows
         readonly ListBox list = new ListBox();
         readonly ObservableCollection<StartRow> rows = new ObservableCollection<StartRow>();
         readonly List<StartApp> apps = StartApps.All;
+        readonly Func<List<StartApp>> readFiled;
+        List<StartApp> filed;         // what is in the folders on the desktop, once something is searched
         readonly Brush ink, faint, hover, chosen;
         bool closing;
+        readonly IntPtr before = GetForegroundWindow();
         readonly Stopwatch age = new Stopwatch();   // since it opened
         Rect pane;                    // where the menu is on screen, without the room for the shadow
         readonly DispatcherTimer follow = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(50) };
 
-        public StartMenu(string style, bool byMouse)
+        public StartMenu(string style, bool byMouse, Func<List<StartApp>> filed)
         {
             this.style = style;
+            readFiled = filed;
             bool glass = style == "glass", dark = Theme.Dark;
             Color text = dark ? Colors.White : Color.FromRgb(16, 18, 22);
             ink = Theme.Frozen(text);
@@ -118,9 +127,9 @@ namespace NeatWindows
             Native.HideFromAltTab(this);
 
             Forms.Screen screen = byMouse ? Forms.Screen.FromPoint(Forms.Cursor.Position) : Forms.Screen.PrimaryScreen;
-            pane = Place(screen, glass);
-            var resources = (ResourceDictionary)XamlReader.Parse(Xaml
-                .Replace("{ink}", Hex(ink)).Replace("{faint}", Hex(faint)).Replace("{hover}", Hex(hover)).Replace("{chosen}", Hex(chosen)));
+            Rect room = Taskbar.Room(screen);
+            pane = Place(room, screen, glass);
+            ResourceDictionary resources = ListLook(ink, faint, hover, chosen);
             Resources.MergedDictionaries.Add(resources);
 
             var body = new DockPanel();
@@ -135,8 +144,8 @@ namespace NeatWindows
             list.ItemContainerStyle = (Style)resources["Row"];
             list.ItemTemplate = (DataTemplate)resources["Line"];
             list.ItemsSource = rows;
-            list.PreviewMouseLeftButtonUp += (s, e) => { StartRow row = RowAt(e.OriginalSource); if (row != null) Use(row); };
-            list.PreviewMouseRightButtonUp += (s, e) => { StartRow row = RowAt(e.OriginalSource); if (row != null) { RowMenu(row); e.Handled = true; } };
+            list.PreviewMouseLeftButtonUp += (s, e) => { StartRow row = RowAt(list, e.OriginalSource); if (row != null) Use(row); };
+            list.PreviewMouseRightButtonUp += (s, e) => { StartRow row = RowAt(list, e.OriginalSource); if (row != null) { RowMenu(row); e.Handled = true; } };
             right.Children.Add(list);
             body.Children.Add(right);
             // Over clear glass the words need a shadow to stay readable.
@@ -153,7 +162,6 @@ namespace NeatWindows
                 // Down to the edge of the monitor, for when the taskbar leaves and the menu moves down.
                 captured.Height = Math.Max(captured.Height, screen.Bounds.Bottom / global::NeatWindows.Glass.Scale() - captured.Top);
                 BitmapSource behind = global::NeatWindows.Glass.Capture(captured);
-                root.Margin = new Thickness(Edge);
                 root.Children.Add(new Border
                 {
                     CornerRadius = new CornerRadius(Round), Background = Theme.Frozen(tint),
@@ -164,26 +172,30 @@ namespace NeatWindows
                 paint();
                 repaint = paint;
                 root.Children.Add(holder);
-                Left = pane.Left - Edge;
-                Top = pane.Top - Edge;
-                Width = pane.Width + 2 * Edge;
-                Height = pane.Height + 2 * Edge;
             }
             else
             {
                 byte alpha = (byte)(style == "clear" ? (dark ? 70 : 90) : (dark ? 150 : 165));
                 root.Children.Add(new Border { Background = Theme.Frozen(Theme.Alpha(tint, alpha)) });
-                Left = pane.Left;
-                Top = pane.Top;
-                Width = pane.Width;
-                Height = pane.Height;
             }
             root.Children.Add(body);
             Content = root;
+            Action settle = () =>
+            {
+                // The shadow of glass needs more room, but not on the taskbar: it would take the clicks there.
+                Rect all = pane;
+                if (glass) { all.Inflate(Edge, Edge); all.Intersect(room); }
+                root.Margin = new Thickness(pane.Left - all.Left, pane.Top - all.Top, all.Right - pane.Right, all.Bottom - pane.Bottom);
+                Left = all.Left;
+                Top = all.Top;
+                Width = all.Width;
+                Height = all.Height;
+            };
+            settle();
 
             SourceInitialized += delegate
             {
-                if (style == "blur") Blur();
+                if (style == "blur") Blur(this);
                 HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(Wheel);
             };
             Loaded += delegate
@@ -194,20 +206,21 @@ namespace NeatWindows
             };
             // In its first moment the window that was in front may take the keyboard back. That is not
             // the user leaving, so it is taken again. A click elsewhere is seen by StartKeys.
-            Deactivated += delegate { if (age.ElapsedMilliseconds > Settling) Dismiss(); };
+            Action left = () => { if (age.ElapsedMilliseconds > Settling) Dismiss(false); };
+            Deactivated += delegate { left(); };
+            Native.WhenLeft(this, left);
             Closing += delegate { closing = true; follow.Stop(); };
             PreviewKeyDown += Keys;
 
             // A taskbar that hides itself comes and goes while the menu is open: stay next to it.
-            double around = glass ? Edge : 0;
             follow.Tick += delegate
             {
                 if (age.ElapsedMilliseconds <= Settling) TakeKeyboard();
-                Rect now = Place(screen, glass);
-                if (now == pane) return;
-                pane = now;
-                Top = now.Top - around;
-                Height = now.Height + 2 * around;
+                Rect now = Taskbar.Room(screen);
+                if (now == room) return;
+                room = now;
+                pane = Place(room, screen, glass);
+                settle();
                 if (repaint != null) repaint();
             };
             follow.Start();
@@ -215,74 +228,39 @@ namespace NeatWindows
             Fill();
         }
 
-        // Windows may refuse to bring a window of a background program forward, and then what is
-        // typed goes to the window behind. Sharing input with that window's thread gets past this.
-        void TakeKeyboard()
+        void TakeKeyboard() { if (!closing) Native.TakeKeyboard(this, search); }
+
+        // Closes it. Without back another window has the keyboard already.
+        public void Dismiss(bool back = true)
         {
-            IntPtr me = new WindowInteropHelper(this).Handle, front = GetForegroundWindow();
             if (closing) return;
-            if (front == me)
-            {
-                if (!search.IsKeyboardFocused) search.Focus();
-                return;
-            }
-            uint other = GetWindowThreadProcessId(front, IntPtr.Zero), mine = GetCurrentThreadId();
-            bool joined = other != 0 && other != mine && AttachThreadInput(mine, other, true);
-            SetForegroundWindow(me);
-            Activate();
-            search.Focus();
-            if (joined) AttachThreadInput(mine, other, false);
+            closing = true;
+            if (back) DesktopLayer.GiveBack(this, before);
+            Close();
         }
 
-        public void Dismiss()
+        // Where the menu goes, in WPF units: by the Start button.
+        static Rect Place(Rect room, Forms.Screen screen, bool glass)
         {
-            if (!closing) Close();
-        }
-
-        // Where the menu goes, in WPF units: by the Start button, on the monitor in use.
-        static Rect Place(Forms.Screen screen, bool glass)
-        {
-            double scale = global::NeatWindows.Glass.Scale(), gap = glass ? Gap : 0;
-            System.Drawing.Rectangle work = screen.WorkingArea, bar = TaskbarOn(screen);
-            // A taskbar that hides itself is not left out of the work area. While it shows, stay clear of it.
-            bool atTop = work.Y > screen.Bounds.Y;
-            if (bar.Width > bar.Height && bar.Height > 8)
-            {
-                if (bar.Top <= screen.Bounds.Top) { atTop = true; work = System.Drawing.Rectangle.FromLTRB(work.Left, Math.Max(work.Top, bar.Bottom), work.Right, work.Bottom); }
-                else work = System.Drawing.Rectangle.FromLTRB(work.Left, work.Top, work.Right, Math.Min(work.Bottom, bar.Top));
-            }
-            var area = new Rect(work.X / scale, work.Y / scale, work.Width / scale, work.Height / scale);
-            double height = Math.Min(MenuHeight, area.Height - 2 * gap);
-            double left = area.Left + gap;
-            if (Platform.StartInMiddle) left = area.Left + Math.Max(gap, (area.Width - MenuWidth) / 2);
-            return new Rect(left, atTop ? area.Top + gap : area.Bottom - height - gap, MenuWidth, height);
-        }
-
-        // The part of this monitor's taskbar that is on screen now.
-        static System.Drawing.Rectangle TaskbarOn(Forms.Screen screen)
-        {
-            foreach (string cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
-                for (IntPtr h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, cls, null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, cls, null))
-                {
-                    Box b;
-                    if (!GetWindowRect(h, out b)) continue;
-                    var seen = System.Drawing.Rectangle.Intersect(screen.Bounds, System.Drawing.Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom));
-                    if (seen.Width > 8 && seen.Height > 8) return seen;
-                }
-            return System.Drawing.Rectangle.Empty;
+            double gap = glass ? Gap : 0, height = Math.Min(MenuHeight, room.Height - 2 * gap), left = room.Left + gap;
+            if (Platform.StartInMiddle) left = room.Left + Math.Max(gap, (room.Width - MenuWidth) / 2);
+            bool atTop = room.Top > screen.Bounds.Top / global::NeatWindows.Glass.Scale();   // the taskbar
+            return new Rect(left, atTop ? room.Top + gap : room.Bottom - height - gap, MenuWidth, height);
         }
 
         static string Hex(Brush b) { return ((SolidColorBrush)b).Color.ToString(); }
 
-        void Blur()
+        // What is behind a see-through window is blurred by Windows, or no longer. shaped: only inside the region of the
+        // window (SetWindowRgn). Without that flag Windows blurs the whole rectangle, whatever the region is.
+        internal static void Blur(Window window, bool on = true, bool shaped = false)
         {
-            var accent = new Accent { State = 3, Flags = 2, Color = 0x01000000 };
+            var accent = new Accent { State = on ? 3 : 0, Flags = shaped ? 0x12 : 2, Color = 0x01000000 };
             IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Accent)));
             try
             {
                 Marshal.StructureToPtr(accent, p, false);
                 var data = new Data { Attribute = 19 /* WCA_ACCENT_POLICY */, Value = p, Size = Marshal.SizeOf(typeof(Accent)) };
-                SetWindowCompositionAttribute(new WindowInteropHelper(this).Handle, ref data);
+                SetWindowCompositionAttribute(new WindowInteropHelper(window).Handle, ref data);
             }
             finally { Marshal.FreeHGlobal(p); }
         }
@@ -320,10 +298,9 @@ namespace NeatWindows
             searchBox.Height = search.Text.Length == 0 ? 0 : 36;
             if (wanted.Length > 0)
             {
-                foreach (StartApp a in StartApps.Flat(apps).Select(a => new { a, rank = Rank(a.Name, wanted) })
-                        .Where(x => x.rank >= 0).OrderBy(x => x.rank).ThenBy(x => x.a.Name).Select(x => x.a))
-                    rows.Add(Line(a, 0));
-                if (rows.Count == 0) rows.Add(Heading("No app has that name"));
+                if (filed == null) filed = readFiled();
+                foreach (StartApp a in Finder.Find(filed, StartApps.Flat(apps), wanted)) rows.Add(Line(a, 0));
+                if (rows.Count == 0) rows.Add(Heading("Nothing found"));
                 list.SelectedIndex = rows[0].Heading ? -1 : 0;
             }
             else
@@ -346,15 +323,7 @@ namespace NeatWindows
             if (rows.Count > 0) list.ScrollIntoView(rows[0]);
         }
 
-        // 0: the name starts so, 1: one of its words does, 2: it is in it somewhere, -1: not at all.
-        static int Rank(string name, string wanted)
-        {
-            int at = name.IndexOf(wanted, StringComparison.CurrentCultureIgnoreCase);
-            if (at <= 0) return at;
-            return name.IndexOf(" " + wanted, StringComparison.CurrentCultureIgnoreCase) >= 0 ? 1 : 2;
-        }
-
-        StartRow RowAt(object source)
+        public static StartRow RowAt(ListBox list, object source)
         {
             var item = ItemsControl.ContainerFromElement(list, (DependencyObject)source) as ListBoxItem;
             return item == null ? null : (StartRow)item.Content;
@@ -393,17 +362,15 @@ namespace NeatWindows
             else Start(app.Path, null, asAdmin ? "runas" : null);
         }
 
+        // Selects a file in Explorer.
+        public static void ShowFile(string path) { Start("explorer.exe", "/select,\"" + path + "\"", null); }
+
         static void Start(string file, string arguments, string verb)
         {
-            try
-            {
-                var info = new ProcessStartInfo(file) { UseShellExecute = true };
-                if (arguments != null) info.Arguments = arguments;
-                if (verb != null) info.Verb = verb;
-                Process.Start(info);
-            }
-            catch (Win32Exception) { }   // refused at the administrator question, or the file is gone
-            catch (FileNotFoundException) { }
+            var info = new ProcessStartInfo(file) { UseShellExecute = true };
+            if (arguments != null) info.Arguments = arguments;
+            if (verb != null) info.Verb = verb;
+            Network.Start(info, wrong => { if (wrong != null) Controller.NotStarted(file, wrong); });
         }
 
         void RowMenu(StartRow row)
@@ -418,9 +385,9 @@ namespace NeatWindows
                 if (!app.Store)
                 {
                     menu.Items.Add(Ui.Item("Run as administrator", () => Run(app, true)));
-                    menu.Items.Add(Ui.Item("Open file location", () => { Dismiss(); Start("explorer.exe", "/select,\"" + app.Path + "\"", null); }));
+                    menu.Items.Add(Ui.Item("Open file location", () => { Dismiss(); ShowFile(app.Path); }));
                 }
-                menu.Items.Add(Ui.Item("Uninstall in Settings", () => { Dismiss(); Start("ms-settings:appsfeatures", null, null); }));
+                if (app.Folder == null) menu.Items.Add(Ui.Item("Uninstall in Settings", () => { Dismiss(); Start("ms-settings:appsfeatures", null, null); }));
             }
             menu.IsOpen = true;
         }
@@ -436,7 +403,7 @@ namespace NeatWindows
             search.FontSize = 14;
             search.VerticalContentAlignment = VerticalAlignment.Center;
             search.TextChanged += delegate { Fill(); };
-            System.Windows.Automation.AutomationProperties.SetName(search, "Search apps");
+            System.Windows.Automation.AutomationProperties.SetName(search, "Search apps and folders");
             searchBox.Child = search;
             searchBox.Height = 0;   // there, to take the keys, but unseen until something is typed
             searchBox.ClipToBounds = true;
@@ -556,6 +523,13 @@ namespace NeatWindows
             catch (Exception) { return null; }
         }
 
+        // The styles "List" and "Row" and the template "Line", for a list of StartRow.
+        public static ResourceDictionary ListLook(Brush ink, Brush faint, Brush hover, Brush chosen)
+        {
+            return (ResourceDictionary)XamlReader.Parse(Xaml
+                .Replace("{ink}", Hex(ink)).Replace("{faint}", Hex(faint)).Replace("{hover}", Hex(hover)).Replace("{chosen}", Hex(chosen)));
+        }
+
         const string Xaml = @"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
   <Style x:Key='List' TargetType='ListBox'>
@@ -588,6 +562,8 @@ namespace NeatWindows
              RenderOptions.BitmapScalingMode='HighQuality'/>
       <TextBlock DockPanel.Dock='Right' Text='{Binding Arrow}' FontFamily='Segoe MDL2 Assets' FontSize='10' Foreground='{faint}'
                  VerticalAlignment='Center' Margin='6,0,10,0'/>
+      <TextBlock DockPanel.Dock='Right' Text='{Binding Where}' FontSize='12' Foreground='{faint}' MaxWidth='{Binding WhereWidth}' VerticalAlignment='Center'
+                 TextTrimming='CharacterEllipsis' Margin='10,0,0,0'/>
       <TextBlock x:Name='name' Text='{Binding Name}' Foreground='{ink}' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
     </DockPanel>
     <DataTemplate.Triggers>

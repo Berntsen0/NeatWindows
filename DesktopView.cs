@@ -29,7 +29,7 @@ public static class DesktopView
         void GetCurrentViewMode(); void SetCurrentViewMode(); void GetFolder();
         IntPtr Item(int index);
         int ItemCount(uint flags);
-        void Items(); int GetSelectionMarkedItem(); void GetFocusedItem();
+        void Items(); void GetSelectionMarkedItem(); void GetFocusedItem();
         POINT GetItemPosition(IntPtr pidl);
         POINT GetSpacing(IntPtr point);
         void GetDefaultSpacing();
@@ -90,24 +90,93 @@ public static class DesktopView
     {
         IFolderView view = View();
         var result = new List<Icon>();
-        int count = view.ItemCount(2 /* SVGIO_ALLVIEW */);
-        for (int i = 0; i < count; i++)
+        ForEach(view, result.Clear, (pidl, path) =>
         {
-            IntPtr pidl = view.Item(i);
             POINT p = view.GetItemPosition(pidl);
-            result.Add(new Icon { Path = SHGetNameFromIDList(pidl, 0x80028000 /* full parsing path */), X = p.x, Y = p.y });
-            Marshal.FreeCoTaskMem(pidl);
-        }
+            result.Add(new Icon { Path = path, X = p.x, Y = p.y });
+            return false;
+        });
         return result;
     }
 
+    // Shows each icon to the function, until that says true. An icon that comes or goes meanwhile gives the others
+    // new numbers: then the last one is not there, or one is left out. So it starts again, after calling again().
+    static bool ForEach(IFolderView view, Action again, Func<IntPtr, string, bool> found)
+    {
+        for (int tries = 1; ; tries++)
+        {
+            again();
+            try
+            {
+                int count = view.ItemCount(2 /* SVGIO_ALLVIEW */);
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr pidl = view.Item(i);
+                    try { if (found(pidl, SHGetNameFromIDList(pidl, 0x80028000 /* full parsing path */))) return true; }
+                    finally { Marshal.FreeCoTaskMem(pidl); }
+                }
+                if (tries == 5 || view.ItemCount(2) == count) return false;
+            }
+            catch (Exception) { if (tries == 5) throw; }
+        }
+    }
+
+    // ---- Real pixels. Explorer places its icons in those, and a mouse hook gets them. Windows tells a program that knows
+    // one scaling, as this one, other numbers for a monitor with another scaling.
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int left, top, right, bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int size; public RECT monitor, work; public int flags; }
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, int flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT p);
+
+    // Does something while Windows tells this thread the real pixels.
+    static void InReal(Action action)
+    {
+        IntPtr old = IntPtr.Zero;
+        try { old = SetThreadDpiAwarenessContext(new IntPtr(-3 /* PER_MONITOR_AWARE */)); }
+        catch (EntryPointNotFoundException) { }   // Windows 10 before version 1607
+        try { action(); }
+        finally { if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+    }
+
+    static RECT Area(IntPtr monitor)
+    {
+        var info = new MONITORINFO { size = Marshal.SizeOf(typeof(MONITORINFO)) };
+        GetMonitorInfo(monitor, ref info);
+        return info.monitor;
+    }
+
+    static POINT Map(POINT p, RECT from, RECT to)
+    {
+        if (from.right == from.left || from.bottom == from.top) return p;
+        p.x = to.left + (p.x - from.left) * (to.right - to.left) / (from.right - from.left);
+        p.y = to.top + (p.y - from.top) * (to.bottom - to.top) / (from.bottom - from.top);
+        return p;
+    }
+
+    // Real pixels as this program counts them.
+    public static POINT FromReal(POINT p)
+    {
+        IntPtr monitor = IntPtr.Zero;
+        var real = new RECT();
+        InReal(() => { monitor = MonitorFromPoint(p, 2 /* NEAREST */); real = Area(monitor); });
+        return Map(p, real, Area(monitor));
+    }
+
+    // A place on the screen as a place in the list of icons.
+    public static POINT ToList(POINT p)
+    {
+        IntPtr monitor = MonitorFromPoint(p, 2 /* NEAREST */);
+        RECT ours = Area(monitor);
+        InReal(() => { p = Map(p, ours, Area(monitor)); ScreenToClient(List(), ref p); });
+        return p;
+    }
 
     // Same as Move, but in screen pixels.
     public static bool MoveToScreen(string path, int x, int y)
     {
-        POINT p = new POINT { x = x, y = y };
-        ScreenToClient(List(), ref p);
+        POINT p = ToList(new POINT { x = x, y = y });
         return Move(path, p.x, p.y);
     }
 
@@ -117,17 +186,23 @@ public static class DesktopView
         p = new POINT();
         Icon icon = Icons().Find(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
         if (icon == null) return false;
-        p.x = icon.X;
-        p.y = icon.Y;
-        return ClientToScreen(List(), ref p);
+        var at = new POINT { x = icon.X, y = icon.Y };
+        InReal(() => ClientToScreen(List(), ref at));
+        p = FromReal(at);
+        return true;
     }
+
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint message, IntPtr wp, IntPtr lp);
 
     // The path of the selected icon if exactly one is selected, else null.
     public static string OnlySelected()
     {
         IFolderView view = View();
         if (view.ItemCount(1 /* SVGIO_SELECTION */) != 1) return null;
-        IntPtr pidl = view.Item(view.GetSelectionMarkedItem());
+        // Not GetSelectionMarkedItem: that number stays the same when an icon before it goes away.
+        int at = (int)SendMessage(List(), 0x100C /* LVM_GETNEXTITEM */, new IntPtr(-1), new IntPtr(2 /* LVNI_SELECTED */));
+        if (at < 0) return null;
+        IntPtr pidl = view.Item(at);
         string path = SHGetNameFromIDList(pidl, 0x80028000);
         Marshal.FreeCoTaskMem(pidl);
         return path;
@@ -138,15 +213,11 @@ public static class DesktopView
     public static bool Move(string path, int x, int y)
     {
         IFolderView view = View();
-        int count = view.ItemCount(2);
-        for (int i = 0; i < count; i++)
+        return ForEach(view, () => { }, (pidl, other) =>
         {
-            IntPtr pidl = view.Item(i);
-            bool match = string.Equals(SHGetNameFromIDList(pidl, 0x80028000), path, StringComparison.OrdinalIgnoreCase);
-            if (match) view.SelectAndPositionItems(1, new[] { pidl }, new[] { new POINT { x = x, y = y } }, 0x80 /* SVSI_POSITIONITEM */);
-            Marshal.FreeCoTaskMem(pidl);
-            if (match) return true;
-        }
-        return false;
+            if (!string.Equals(other, path, StringComparison.OrdinalIgnoreCase)) return false;
+            view.SelectAndPositionItems(1, new[] { pidl }, new[] { new POINT { x = x, y = y } }, 0x80 /* SVSI_POSITIONITEM */);
+            return true;
+        });
     }
 }

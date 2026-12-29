@@ -21,8 +21,8 @@ namespace NeatWindows
 {
     partial class SettingsWindow : Window
     {
-        const int GeneralPage = 0, AppearancePage = 1, FoldersPage = 2, WidgetsPage = 3, NotificationsPage = 4, AboutPage = 5;
-        static readonly string[] Pages = { "General", "Appearance", "Folders", "Widgets", "Notifications", "About" };
+        const int GeneralPage = 0, AppearancePage = 1, FoldersPage = 2, WidgetsPage = 3, NotificationsPage = 4, AssistantPage = 5, AboutPage = 6;
+        static readonly string[] Pages = { "General", "Appearance", "Folders", "Widgets", "Notifications", "AI assistant", "About" };
 
         readonly Controller owner;
         readonly Grid root = new Grid();
@@ -30,12 +30,21 @@ namespace NeatWindows
         readonly ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         readonly DispatcherTimer watch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         int page;
+        int built;               // goes up each time a page is made
         bool quiet;              // set while the code itself changes a control
 
-        // Hotkey recorder.
-        Button recorder;
-        TextBlock hotkeyNote;
-        bool recording;
+        // A row where a hotkey is chosen, by pressing it.
+        class Recorder
+        {
+            public Button Button;
+            public TextBlock Note;
+            public Func<List<string>> Now;
+            public Action<List<string>> Chosen;
+            public Func<string> Problem;   // of the assistant's: what is to know about these keys. Null for the one that shows the folders
+        }
+
+        readonly List<Recorder> recorders = new List<Recorder>();   // on this page
+        Recorder recording;                                         // the one that waits for keys, or null
         readonly List<int> pressed = new List<int>();
         readonly HashSet<int> down = new HashSet<int>();
 
@@ -94,6 +103,8 @@ namespace NeatWindows
 
             PreviewKeyDown += RecordDown;
             PreviewKeyUp += RecordUp;
+            PreviewMouseDown += RecordMouse;
+            PreviewMouseUp += RecordMouse;
             Deactivated += delegate { StopRecording(); };
             SourceInitialized += delegate { PaintTitleBar(); };
             // Folders and widgets can change from the desktop while the window is open.
@@ -105,6 +116,7 @@ namespace NeatWindows
             };
             watch.Start();
             Closing += delegate { CommitName(); };
+            Activated += delegate { RefreshPeople(); };   // the guide may have changed them
             Action news = () => { if (page == AboutPage) Build(); };
             owner.Updater.Changed += news;
             Closed += delegate { watch.Stop(); owner.Updater.Changed -= news; };
@@ -122,6 +134,8 @@ namespace NeatWindows
             scroll.ScrollToTop();
         }
 
+        public void ShowAssistant() { nav.SelectedIndex = AssistantPage; }
+
         public void ShowAbout() { nav.SelectedIndex = AboutPage; }
 
         // Reads everything again: the settings file was edited, or a folder was changed elsewhere.
@@ -136,11 +150,13 @@ namespace NeatWindows
         void Build()
         {
             StopRecording();
-            recorder = null;
+            built++;
+            recorders.Clear();
             nameBox = null;
             folderList = null;
             detail = null;
             commits.Clear();
+            people = null;
             double offset = scroll.VerticalOffset;
             var body = new StackPanel { Margin = new Thickness(28, 20, 28, 28), MaxWidth = 660, HorizontalAlignment = HorizontalAlignment.Stretch };
             body.Children.Add(new TextBlock { Text = Pages[page], FontSize = 24, FontWeight = FontWeights.SemiBold });
@@ -149,6 +165,7 @@ namespace NeatWindows
             else if (page == FoldersPage) Folders(body);
             else if (page == WidgetsPage) WidgetsList(body);
             else if (page == NotificationsPage) Notifications(body);
+            else if (page == AssistantPage) AssistantSettings(body);
             else About(body);
             scroll.Content = body;
             scroll.ScrollToVerticalOffset(offset);
@@ -160,24 +177,12 @@ namespace NeatWindows
         {
             StackPanel card = Section(body, "Showing the folders");
 
-            recorder = Button("Hotkey", "", null);
-            recorder.MinWidth = 160;
-            recorder.Click += delegate
+            HotkeyRow(card, "Hotkey", "Hold this at the desktop to show your folders.", () => owner.Config.hotkey, names =>
             {
-                if (recording) return;
-                recording = true;
-                pressed.Clear();
-                down.Clear();
-                recorder.Content = "Press the keys...";
-                Note("Hold the keys together, then let go. Esc cancels.", false);
-                recorder.Focus();
-            };
-            recorder.LostKeyboardFocus += delegate { StopRecording(); };
-            var hotkeyRow = (StackPanel)Row(card, "Hotkey", "Hold this at the desktop to show your folders.", recorder);
-            hotkeyNote = Faint("");
-            hotkeyNote.Margin = new Thickness(0, 6, 0, 0);
-            hotkeyRow.Children.Add(hotkeyNote);
-            ShowHotkey();
+                bool ok = owner.SetHotkey(names);
+                ShowHotkeys();
+                if (!ok) Note(recorders[0], "Those keys cannot be used. The hotkey was not changed.", true);
+            }, null);
 
             Row(card, "Hold time", "How long to hold the hotkey before the folders show.",
                 Slider("Hold time", 0, 1000, 50, owner.Config.holdMs, v => v.ToString("0") + " ms",
@@ -186,6 +191,10 @@ namespace NeatWindows
             Row(card, "Double-click the desktop", "A double-click on an empty spot shows them too, next to the hotkey.", twice);
             twice.Checked += delegate { owner.Config.doubleClick = true; owner.SaveSoon(); };
             twice.Unchecked += delegate { owner.Config.doubleClick = false; owner.SaveSoon(); };
+            CheckBox type = Toggle("Type to search", owner.Config.typeToSearch);
+            Row(card, "Type to search", "While the folders show, typing at the desktop searches them and your apps.", type);
+            type.Checked += delegate { owner.Config.typeToSearch = true; owner.SaveSoon(); };
+            type.Unchecked += delegate { owner.Config.typeToSearch = false; owner.SaveSoon(); };
             Row(card, "Folders stay for", "How long they stay when you are not using them.",
                 Slider("Folders stay for", 1, 30, 1, owner.Config.visibleSeconds, v => v.ToString("0.#") + " s",
                     v => { owner.Config.visibleSeconds = Math.Round(v); owner.SaveSoon(); }));
@@ -260,6 +269,9 @@ namespace NeatWindows
             card = Section(body, "Sounds");
             Switch(card, "Sounds", "A short tune, different for each kind, when a dot comes or its number grows.",
                 o.sound, on => owner.Config.notifications.sound = on);
+            Switch(card, "Turn off Windows notification sounds",
+                "For all programs that notify through Windows. The tunes of the dots, and sounds that programs play themselves, are still heard. Put back when NeatWindows exits.",
+                o.muteWindows, on => owner.Config.notifications.muteWindows = on);
             Row(card, "Pause between sounds", "The same tune is not played again sooner than this.",
                 Slider("Pause between sounds", 3, 60, 1, o.soundPause, v => v.ToString("0") + " s",
                     v => { owner.Config.notifications.soundPause = (int)Math.Round(v); owner.SaveSoon(); }));
@@ -294,14 +306,27 @@ namespace NeatWindows
 
             card = Section(body, "Discord");
             DiscordGuide(card, () => owner.Notifier.DiscordApp, v => { owner.Config.notifications.app = v; owner.SaveSoon(); },
-                () => owner.Notifier.DiscordPeople, v => { owner.Config.notifications.people = v; owner.SaveSoon(); });
+                () => owner.Notifier.DiscordPeople, owner.Notifier.SetPeople);
             TextBox app = Field("Application ID", owner.Notifier.DiscordApp, 200);
             app.TextChanged += delegate { owner.Config.notifications.app = app.Text.Trim(); owner.SaveSoon(); };
             Row(card, "Application ID", "Of your own application. Taken from the Discord widget until you change it.", app);
-            TextBox people = Field("People", owner.Notifier.DiscordPeople, 320);
-            people.HorizontalAlignment = HorizontalAlignment.Left;
-            people.TextChanged += delegate { owner.Config.notifications.people = people.Text.Trim(); owner.SaveSoon(); };
-            Wide(card, "People", "Name = link to the direct message, with commas between. Only these show, at most ten.", people);
+            bool shared = owner.Notifier.PeopleShared;
+            Wide(card, "People", "Only these show. " + (shared ? "This is the list of the Discord widget: a change here changes it there too."
+                : owner.Notifier.WidgetHasPeople ? "This list is only for the dots. Remove everyone to use the Discord widget's list again." : ""),
+                people = new DiscordPeople(owner, () => owner.Notifier.DiscordPeople, v =>
+                {
+                    owner.Notifier.SetPeople(v);
+                    // Emptying a list of its own brings back the widget's, and then the words above are wrong.
+                    if (owner.Notifier.PeopleShared != shared) Dispatcher.BeginInvoke(new Action(() => { if (page == NotificationsPage) Build(); }));
+                }, commits, true));
+            if (shared && owner.Notifier.WidgetHasPeople)
+                Row(card, "Other people for the dots", "Starts a list of its own, with the same people in it.", Button("Use a separate list", "Separate list", () =>
+                {
+                    CommitName();
+                    owner.Config.notifications.people = owner.Notifier.DiscordPeople;
+                    owner.SaveSoon();
+                    Build();
+                }));
             DiscordState state = Discord.State;
             Row(card, "Connection", state == DiscordState.Connected ? "Connected." : state == DiscordState.NoDiscord ? "Discord is not running."
                 : state == DiscordState.Failed ? "Could not connect: " + Discord.Failure : state == DiscordState.SigningIn ? "Approve the request in Discord."
@@ -360,23 +385,58 @@ namespace NeatWindows
             return row;
         }
 
-        void ShowHotkey()
+        void HotkeyRow(StackPanel card, string name, string explain, Func<List<string>> now, Action<List<string>> chosen, Func<string> problem)
         {
-            if (recorder == null) return;
-            int[] codes = Config.KeyCodes(owner.Config.hotkey);
-            recorder.Content = codes == null ? string.Join(" + ", owner.Config.hotkey.ToArray())
-                : string.Join(" + ", codes.Select(c => KeyName(c)).ToArray());
-            if (codes == null) Note("This hotkey is not usable, so Ctrl + Shift + Space is used.", true);
-            else if (codes.Length == 1 && Risky(codes[0]))
-                Note("You may set off a single key like this by accident. Two or more keys are safer.", true);
-            else Note("", false);
+            var r = new Recorder { Button = Button(name, "", null), Now = now, Chosen = chosen, Problem = problem, Note = Faint("") };
+            r.Button.MinWidth = 160;
+            r.Button.Click += delegate
+            {
+                if (recording != null) return;
+                recording = r;
+                owner.ApplyAssistant(false);   // else its keys do not come here
+                pressed.Clear();
+                down.Clear();
+                r.Button.Content = "Press the keys...";
+                Note(r, "Hold the keys together, then let go. Esc cancels." + (problem == null ? "" : " A middle or side button of the mouse works too."), false);
+                r.Button.Focus();
+            };
+            r.Button.LostKeyboardFocus += delegate { if (recording == r) StopRecording(); };
+            var both = new StackPanel { Orientation = Orientation.Horizontal };
+            both.Children.Add(r.Button);
+            if (problem != null)
+            {
+                Button none = Button("No " + name.ToLowerInvariant(), "Remove", () => chosen(new List<string>()));
+                none.Margin = new Thickness(8, 0, 0, 0);
+                none.Visibility = now().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                both.Children.Add(none);
+            }
+            var row = (StackPanel)Row(card, name, explain, both);
+            r.Note.Margin = new Thickness(0, 6, 0, 0);
+            row.Children.Add(r.Note);
+            recorders.Add(r);
+            ShowHotkey(r);
         }
 
-        void Note(string text, bool warning)
+        void ShowHotkeys() { foreach (Recorder r in recorders) ShowHotkey(r); }
+
+        static void ShowHotkey(Recorder r)
         {
-            hotkeyNote.Text = text;
-            hotkeyNote.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Warn" : "Faint");
-            hotkeyNote.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            List<string> names = r.Now();
+            int[] codes = Config.KeyCodes(names);
+            r.Button.Content = names.Count == 0 ? "Choose keys" : codes == null ? string.Join(" + ", names.ToArray())
+                : string.Join(" + ", codes.Select(c => KeyName(c)).ToArray());
+            if (r.Problem != null) Note(r, r.Problem(), true);
+            else if (codes == null) Note(r, "This hotkey is not usable, so Ctrl + Shift + Space is used.", true);
+            else if (codes.Length == 1 && Risky(codes[0]))
+                Note(r, "You may set off a single key like this by accident. Two or more keys are safer.", true);
+            else Note(r, "", false);
+        }
+
+        static void Note(Recorder r, string text, bool warning)
+        {
+            r.Note.Text = text;
+            r.Note.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Warn" : "Faint");
+            r.Note.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
         static bool IsModifier(int c) { return (c >= 0x10 && c <= 0x12) || c == 0x5B || c == 0x5C || (c >= 0xA0 && c <= 0xA5); }
@@ -389,6 +449,9 @@ namespace NeatWindows
         {
             switch (c)
             {
+                case 0x04: return "Middle mouse button";
+                case 0x05: return "Mouse button 4";
+                case 0x06: return "Mouse button 5";
                 case 0x08: return "Backspace";
                 case 0x0D: return "Enter";
                 case 0x10: return "Shift";
@@ -431,31 +494,51 @@ namespace NeatWindows
 
         void RecordDown(object sender, KeyEventArgs e)
         {
-            if (!recording) return;
+            if (recording == null) return;
             e.Handled = true;
             if (e.IsRepeat) return;
             int c = CodeOf(e);
             if (c == 0x1B) { StopRecording(); return; }
+            RecordDown(c);
+        }
+
+        static int CodeOf(MouseButton b) { return b == MouseButton.Middle ? 4 : b == MouseButton.XButton1 ? 5 : b == MouseButton.XButton2 ? 6 : 0; }
+
+        void RecordMouse(object sender, MouseButtonEventArgs e)
+        {
+            // The one that shows the folders works together with clicks on them.
+            if (recording == null || recording.Problem == null || CodeOf(e.ChangedButton) == 0) return;
+            e.Handled = true;
+            if (e.ButtonState == MouseButtonState.Pressed) RecordDown(CodeOf(e.ChangedButton)); else RecordUp(CodeOf(e.ChangedButton));
+        }
+
+        void RecordDown(int c)
+        {
             if (c == 0) return;
             down.Add(c);
             if (!pressed.Contains(c)) pressed.Add(c);
-            recorder.Content = string.Join(" + ", Ordered().Select(k => KeyName(k)).ToArray());
+            recording.Button.Content = string.Join(" + ", Ordered().Select(k => KeyName(k)).ToArray());
         }
 
         void RecordUp(object sender, KeyEventArgs e)
         {
-            if (!recording) return;
+            if (recording == null) return;
             e.Handled = true;
             int c = CodeOf(e);
             if (c == 0x2C && !pressed.Contains(c)) pressed.Add(c);   // Print Screen only reports its release
+            RecordUp(c);
+        }
+
+        void RecordUp(int c)
+        {
             down.Remove(c);
             if (down.Count > 0 || pressed.Count == 0) return;   // also skips the release of the Enter that started this
-            recording = false;
+            Recorder r = recording;
+            recording = null;
             var names = Ordered().Select(k => k == 0x10 ? "ShiftKey" : k == 0x11 ? "ControlKey" : k == 0x12 ? "Menu"
                 : k == 0x5B ? "LWin" : ((Forms.Keys)k).ToString()).ToList();
-            bool ok = owner.SetHotkey(names);
-            ShowHotkey();
-            if (!ok) Note("Those keys cannot be used. The hotkey was not changed.", true);
+            owner.ApplyAssistant();
+            r.Chosen(names);
         }
 
         // Ctrl, Alt, Shift, Win, then the rest in the order pressed.
@@ -466,9 +549,10 @@ namespace NeatWindows
 
         void StopRecording()
         {
-            if (!recording) return;
-            recording = false;
-            ShowHotkey();
+            if (recording == null) return;
+            recording = null;
+            owner.ApplyAssistant();
+            ShowHotkeys();
         }
 
         // ---- Appearance
@@ -1064,9 +1148,11 @@ namespace NeatWindows
             PaintTitleBar();
         }
 
-        void PaintTitleBar()
+        void PaintTitleBar() { PaintTitleBar(this); }
+
+        internal static void PaintTitleBar(Window window)
         {
-            IntPtr h = new WindowInteropHelper(this).Handle;
+            IntPtr h = new WindowInteropHelper(window).Handle;
             if (h == IntPtr.Zero) return;
             int dark = Theme.Dark ? 1 : 0;
             try
