@@ -39,6 +39,9 @@ namespace NeatWindows
         public int voiceVolume { get; set; }                       // percent
         public bool glow { get; set; }                             // around the screen while it listens or talks
         public CaptionOptions captions { get; set; }               // the small text while talking without the chat
+        public string window { get; set; }                         // what is behind the chat: one of Windows
+
+        public static readonly string[] Windows = { "solid", "clear", "blur" };
 
         public AssistantOptions()   // unless the file says otherwise
         {
@@ -70,6 +73,7 @@ namespace NeatWindows
             voiceSpeed = voiceSpeed <= 0 ? 1 : Math.Max(0.7, Math.Min(1.6, voiceSpeed));
             voiceVolume = Math.Max(0, Math.Min(100, voiceVolume));
             captions = (captions ?? new CaptionOptions()).Check();
+            window = Look.OneOf(Windows, window);
             return this;
         }
 

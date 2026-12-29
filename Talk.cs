@@ -212,12 +212,49 @@ namespace NeatWindows
         }
     }
 
+    // A game in exclusive full screen hides every other window on its monitor, also those that are on top. What the assistant
+    // shows then goes to another monitor, if there is one. Over ordinary full screen it can be seen, so there it stays.
+    static class FreeScreen
+    {
+        [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr window, out int process);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Box box);
+        [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
+
+        static readonly int me = System.Diagnostics.Process.GetCurrentProcess().Id;
+
+        // This monitor, or another one if nothing can be seen on it now.
+        public static Forms.Screen For(Forms.Screen wanted)
+        {
+            if (Forms.Screen.AllScreens.Length < 2 || !Hidden(wanted)) return wanted;
+            return Forms.Screen.AllScreens.Where(s => s.DeviceName != wanted.DeviceName).OrderByDescending(s => s.Primary).First();
+        }
+
+        static bool Hidden(Forms.Screen screen)
+        {
+            IntPtr front = GetForegroundWindow();
+            int process, state;
+            if (front == IntPtr.Zero || Forms.Screen.FromHandle(front).DeviceName != screen.DeviceName) return false;
+            GetWindowThreadProcessId(front, out process);
+            if (process == me) return false;
+            if (SHQueryUserNotificationState(out state) == 0 && state == 3 /* QUNS_RUNNING_D3D_FULL_SCREEN */) return true;
+            // One that keeps itself on top can cover ours too.
+            Box b;
+            System.Drawing.Rectangle all = screen.Bounds;
+            return (Native.GetWindowLong(front, -20) & 8 /* WS_EX_TOPMOST */) != 0 && GetWindowRect(front, out b)
+                && b.Left <= all.Left && b.Top <= all.Top && b.Right >= all.Right && b.Bottom >= all.Bottom;
+        }
+    }
+
     // Text over all other windows. It never takes the keyboard or a click.
     class Captions : Window
     {
         readonly StackPanel list = new StackPanel();
         readonly Border plate;
-        readonly Forms.Screen screen = Forms.Screen.FromPoint(Forms.Cursor.Position);   // stays on the monitor where it began
+        readonly Forms.Screen begun = Forms.Screen.FromPoint(Forms.Cursor.Position);   // stays on the monitor where it began, unless a game hides it there
+        readonly DispatcherTimer follow = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(500) };
+        Forms.Screen screen;
         readonly DispatcherTimer leave = new DispatcherTimer(DispatcherPriority.Normal);
         CaptionOptions o;
         string shown;
@@ -225,6 +262,15 @@ namespace NeatWindows
         public Captions()
         {
             Title = "NeatWindows captions";
+            screen = FreeScreen.For(begun);
+            follow.Tick += delegate
+            {
+                Forms.Screen now = FreeScreen.For(begun);
+                if (now.DeviceName == screen.DeviceName) return;
+                screen = now;
+                Place();
+            };
+            follow.Start();
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -254,7 +300,7 @@ namespace NeatWindows
                 leaving = true;
                 BeginAnimation(OpacityProperty, fade);
             };
-            Closed += delegate { leave.Stop(); };
+            Closed += delegate { leave.Stop(); follow.Stop(); };
         }
 
         bool leaving;
@@ -290,6 +336,14 @@ namespace NeatWindows
             FontSize = o.font;
             // Dark whatever the look is: it lies over anything, and white on dark can be read there.
             plate.Background = Theme.Frozen(Color.FromArgb((byte)(255 * o.opacity / 100), 18, 20, 24));
+            Fill(list, newest, state, o.font, 6);
+            if (!IsVisible) Show();
+            Place();
+        }
+
+        // Also for the answer under the small box of the chat. most: lines of each message.
+        public static void Fill(StackPanel list, List<ChatLine> newest, string state, double font, int most)
+        {
             list.Children.Clear();
             if (state.Length > 0)
             {
@@ -300,7 +354,7 @@ namespace NeatWindows
                     Fill = state == "Talking" ? Theme.Frozen(Glow.Speaks) : state == "Working" || state == "Writing it down" ? Theme.Frozen(Color.FromRgb(230, 180, 80)) : Theme.Accent(null)
                 });
                 TextBlock what = Line(state, 0.6);
-                what.FontSize = Math.Max(9, o.font - 2);
+                what.FontSize = Math.Max(9, font - 2);
                 AutomationProperties.SetAutomationId(what, "captions state");
                 row.Children.Add(what);
                 list.Children.Add(row);
@@ -310,15 +364,13 @@ namespace NeatWindows
                 string text = Regex.Replace(l.Text.Trim(), @"\s*\n\s*", "\n");
                 TextBlock t = Line(text, l.Kind == ChatKind.Reply ? 1 : l.Kind == ChatKind.Error ? 0.95 : 0.65);
                 t.Margin = new Thickness(0, 2, 0, 0);
-                t.LineHeight = Math.Round(o.font * 1.35);
+                t.LineHeight = Math.Round(font * 1.35);
                 t.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-                t.MaxHeight = t.LineHeight * (l.Kind == ChatKind.Step ? 1 : 6);   // all of it is in the chat
+                t.MaxHeight = t.LineHeight * (l.Kind == ChatKind.Step ? 1 : most);   // all of it is in the chat
                 if (l.Kind == ChatKind.Error) t.Foreground = Theme.Frozen(Color.FromRgb(255, 170, 150));
                 AutomationProperties.SetAutomationId(t, "captions " + l.Kind.ToString().ToLowerInvariant());
                 list.Children.Add(t);
             }
-            if (!IsVisible) Show();
-            Place();
         }
 
         static TextBlock Line(string text, double strong)

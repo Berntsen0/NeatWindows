@@ -99,7 +99,10 @@ namespace NeatWindows
             CaptionRows(card);
 
             card = Section(body, "Chat");
-            Row(card, "Chat window", "Also in the menu of the icon by the clock.", Button("Open the assistant", "Open", () => owner.OpenAssistant()));
+            Row(card, "Chat window", "A small box to ask in. Click it for the whole chat. Also in the menu of the icon by the clock.", Button("Open the assistant", "Open", () => owner.OpenAssistant()));
+            Row(card, "Background", "Behind the small box and the whole chat. Clear and blurred show what is behind them.",
+                Choice("Chat background", new[] { "Solid", "Clear", "Blurred" }, Array.IndexOf(AssistantOptions.Windows, o().window),
+                    i => { o().window = AssistantOptions.Windows[i]; owner.RestyleAssistant(); owner.SaveSoon(); }));
             Button add = Button("Add assistant widget", "Add widget", null);
             add.Click += delegate
             {
@@ -388,7 +391,7 @@ namespace NeatWindows
                     changed();
                 });
             };
-            Row(card, "Place", "On the monitor with the mouse.", place);
+            Row(card, "Place", "On the monitor with the mouse, or on another one while a game in full screen hides it there.", place);
             Row(card, "Messages", "How many of the newest.", Slider("Messages shown", 1, 8, 1, c().messages, v => v.ToString("0"), v => { c().messages = (int)Math.Round(v); changed(); }));
             Row(card, "Text size", "", Slider("Size of the small text", 10, 28, 1, c().font, v => v.ToString("0"), v => { c().font = Math.Round(v); changed(); }));
             Row(card, "Width", "", Slider("Width of the small text", 200, 800, 20, c().width, v => v.ToString("0"), v => { c().width = (int)Math.Round(v); changed(); }));

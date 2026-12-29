@@ -686,6 +686,9 @@ namespace NeatWindows
             Native.TakeKeyboard(assistant, assistant.View.Box);
         }
 
+        // Call after changing what is behind it.
+        public void RestyleAssistant() { if (assistant != null) assistant.Restyle(); }
+
         public void OpenAssistantSettings()
         {
             OpenSettings(null);

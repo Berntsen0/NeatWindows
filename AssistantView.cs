@@ -1,4 +1,5 @@
-// The chat with the AI assistant, as a widget and as a window of its own. Both show the one conversation in Chat.
+// The chat with the AI assistant, as a widget and as a window of its own, which is a small box to ask in until it is clicked.
+// All show the one conversation in Chat.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -25,12 +26,21 @@ namespace NeatWindows
         Listener listener;
         string before = "";            // what was in the box before it listened
 
+        // For the window. Compact: only the box, and the newest answer on a plate of its own.
+        public bool Compact;
+        public int Past = -1;          // the question that is over: the plate shows only what comes after it
+        public Action Leave;           // closes the window; null in a widget
+        public Border Plate { get; private set; }
+        readonly StackPanel answer = new StackPanel();
+        string answered;               // what is on the plate
+
         public TextBox Box { get; private set; }
         Chat Chat { get { return C.Owner.Chat; } }
 
         public override FrameworkElement Build()
         {
             size = W.Number("font", 13, 10, 28);
+            if (Compact) return BuildCompact();
             var all = new DockPanel();
 
             // The top is also what a widget is dragged by: the text takes all other clicks.
@@ -39,6 +49,12 @@ namespace NeatWindows
             Button options = Small("Assistant settings", '\uE713', () => { if (!C.Preview) C.Owner.OpenAssistantSettings(); });
             DockPanel.SetDock(options, Dock.Right);
             DockPanel.SetDock(fresh, Dock.Right);
+            if (Leave != null)
+            {
+                Button close = Small("Close", '\uE711', Leave);
+                DockPanel.SetDock(close, Dock.Right);
+                top.Children.Add(close);
+            }
             top.Children.Add(options);
             top.Children.Add(fresh);
             head = Faint("AI assistant");
@@ -48,31 +64,9 @@ namespace NeatWindows
             DockPanel.SetDock(top, Dock.Top);
             all.Children.Add(top);
 
-            Box = Entry("");
-            Box.FontSize = size;
-            Box.AcceptsReturn = true;
-            Box.TextWrapping = TextWrapping.Wrap;
-            Box.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
-            Box.MaxHeight = 110;
-            Box.MaxLength = 100000;
-            Box.VerticalAlignment = VerticalAlignment.Center;
-            AutomationProperties.SetName(Box, "Ask the assistant");
-            prompt = Faint("Ask something...", size);
-            prompt.IsHitTestVisible = false;
-            prompt.VerticalAlignment = VerticalAlignment.Center;
-            prompt.Margin = new Thickness(2, 0, 0, 0);
-            var typed = new Grid { Margin = new Thickness(4, 0, 4, 0) };
-            typed.Children.Add(Box);
-            typed.Children.Add(prompt);
-            var field = new DockPanel();
-            send = Small("Send", '\uE724', SendOrStop);
-            mic = Small("Speak", '\uE720', () => { if (!C.Preview) Listen(); });
-            DockPanel.SetDock(send, Dock.Right);
-            DockPanel.SetDock(mic, Dock.Right);
-            field.Children.Add(send);
-            field.Children.Add(mic);
-            field.Children.Add(typed);
-            var frame = new Border { Child = field, CornerRadius = new CornerRadius(8), Background = C.Soft, BorderBrush = C.Line, BorderThickness = new Thickness(1), Padding = new Thickness(4) };
+            DockPanel field = Field(size);
+            bool window = Leave != null;
+            var frame = new Border { Child = field, CornerRadius = new CornerRadius(window ? 12 : 8), Background = C.Soft, BorderBrush = C.Line, BorderThickness = new Thickness(window ? 0 : 1), Padding = new Thickness(window ? 6 : 4) };
             DockPanel.SetDock(frame, Dock.Bottom);
             all.Children.Add(frame);
 
@@ -106,6 +100,58 @@ namespace NeatWindows
                 Add(new ChatLine { Kind = ChatKind.Reply, Text = "A browser tab uses most of the memory. Shall I close it?" });
                 return all;
             }
+            Follow();
+            return all;
+        }
+
+        FrameworkElement BuildCompact()
+        {
+            DockPanel field = Field(18);
+            field.Margin = new Thickness(6, 8, 8, 8);
+            TextBlock sign = Symbol('\uE8F2', 18);
+            sign.Foreground = C.Faint;
+            sign.VerticalAlignment = VerticalAlignment.Center;
+            sign.Margin = new Thickness(10, 0, 6, 0);
+            DockPanel.SetDock(sign, Dock.Left);
+            field.Children.Insert(0, sign);
+            Plate = new Border { Child = answer, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 9), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+            Follow();
+            return field;
+        }
+
+        // The box to type in, with its buttons.
+        DockPanel Field(double font)
+        {
+            Box = Entry("");
+            Box.FontSize = font;
+            Box.AcceptsReturn = true;
+            Box.TextWrapping = TextWrapping.Wrap;
+            Box.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            Box.MaxHeight = 110;
+            Box.MaxLength = 100000;
+            Box.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetName(Box, "Ask the assistant");
+            prompt = Faint("Ask something...", font);
+            prompt.IsHitTestVisible = false;
+            prompt.VerticalAlignment = VerticalAlignment.Center;
+            prompt.Margin = new Thickness(2, 0, 0, 0);
+            var typed = new Grid { Margin = new Thickness(4, 0, 4, 0) };
+            typed.Children.Add(Box);
+            typed.Children.Add(prompt);
+            var field = new DockPanel();
+            send = Small("Send", '\uE724', SendOrStop);
+            mic = Small("Speak", '\uE720', () => { if (!C.Preview) Listen(); });
+            DockPanel.SetDock(send, Dock.Right);
+            DockPanel.SetDock(mic, Dock.Right);
+            field.Children.Add(send);
+            field.Children.Add(mic);
+            field.Children.Add(typed);
+            return field;
+        }
+
+        // Shows the conversation, and goes on doing so.
+        void Follow()
+        {
             Box.Text = Chat.Draft;
             Box.CaretIndex = Box.Text.Length;
             Box.TextChanged += delegate { if (Box.Text.Length == 0) spoken = null; Chat.Draft = Box.Text; ShowState(); };
@@ -118,7 +164,6 @@ namespace NeatWindows
             Chat.Changed += Show;
             C.Owner.Voice.Changed += ShowState;
             Show();
-            return all;
         }
 
         Button Small(string name, char glyph, Action click)
@@ -166,7 +211,7 @@ namespace NeatWindows
             Box.Text = "";
             C.Owner.Voice.Hush();
             if (!Chat.Send(text, language)) Box.Text = text;
-            scroll.ScrollToEnd();
+            if (!Compact) scroll.ScrollToEnd();
         }
 
         void SendOrStop()
@@ -198,6 +243,12 @@ namespace NeatWindows
 
         void Show()
         {
+            if (Compact)
+            {
+                if (!Box.IsKeyboardFocused && Box.Text != Chat.Draft) Box.Text = Chat.Draft;
+                ShowState();
+                return;
+            }
             bool end = scroll.VerticalOffset >= scroll.ScrollableHeight - 30;
             List<ChatLine> lines = Chat.Lines;
             if (shown.Count > lines.Count || shown.Count > 0 && shown[0] != lines[0])
@@ -214,7 +265,49 @@ namespace NeatWindows
             if (end) scroll.ScrollToEnd();
         }
 
+        // Is there something to read, or will there be?
+        public bool Answering { get { return Chat.Busy || Chat.Question != Past && Chat.Lines.Count > 0; } }
+        public bool Active { get { return Chat.Busy || listener != null || C.Owner.Voice.Reads || C.Owner.Voice.Talking; } }
+
+        // As the small text while talking without the chat: the newest question and what came of it.
+        void ShowAnswer(string doing)
+        {
+            CaptionOptions o = C.Owner.Config.assistant.captions;
+            var lines = new List<ChatLine>();
+            if (Answering)
+            {
+                int from = Math.Max(0, Chat.Lines.FindLastIndex(l => l.Kind == ChatKind.User));
+                for (int i = from; i < Chat.Lines.Count; i++)
+                    if (Chat.Lines[i].Kind != ChatKind.Step || i == Chat.Lines.Count - 1 && Chat.Busy) lines.Add(Chat.Lines[i]);
+                if (lines.Count > 3) lines.RemoveRange(1, lines.Count - 3);
+            }
+            string wrong = Chat.Problem ?? heard;
+            if (wrong.Length > 0 && listener == null) lines.Add(new ChatLine { Kind = ChatKind.Error, Text = wrong });
+            string now = doing + "|" + o.font + "|" + o.opacity + "|" + string.Join("|", lines.Select(l => l.Kind + l.Text).ToArray());
+            if (now == answered) return;
+            answered = now;
+            Plate.Visibility = doing.Length == 0 && lines.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            Plate.Background = Theme.Frozen(Color.FromArgb((byte)Math.Max(1, 255 * o.opacity / 100), 18, 20, 24));   // never nothing: it is clicked
+            Captions.Fill(answer, lines, doing, o.font, 10);
+        }
+
         void ShowState()
+        {
+            string doing = listener != null ? writing ? "Writing it down" : open ? "Listening" : "Getting ready to listen" : C.Owner.Voice.Talking ? "Talking" : Chat.Busy ? "Working" : "";
+            if (Compact) ShowAnswer(doing); else ShowWhole(doing.Length > 0 ? doing + "..." : heard);
+            prompt.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            bool stop = (Chat.Busy || C.Owner.Voice.Talking) && Box.Text.Trim().Length == 0;   // else it is told something new
+            string act = stop ? "Stop" : "Send";
+            if (AutomationProperties.GetName(send) != act)
+            {
+                AutomationProperties.SetName(send, act);
+                send.ToolTip = act;
+                ((TextBlock)send.Content).Text = stop ? "\uE71A" : "\uE724";
+            }
+            mic.Foreground = listener != null ? C.Accent : C.Ink;
+        }
+
+        void ShowWhole(string say)
         {
             AssistantOptions o = C.Owner.Config.assistant;
             Provider p = Provider.Of(o.provider);
@@ -225,19 +318,8 @@ namespace NeatWindows
             hint.Text = problem ?? (o.fullAccess ? "Ask something, or let it download, update or fix something on this PC." : "Ask something. It can look things up, but not change anything.");
             hint.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
             setUp.Visibility = none && problem != null ? Visibility.Visible : Visibility.Collapsed;
-            prompt.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            string say = listener != null ? writing ? "Writing it down..." : open ? "Listening..." : "Getting ready to listen..." : C.Owner.Voice.Talking ? "Talking..." : Chat.Busy ? "Working..." : heard;
             if (state.Text != say) state.Text = say;
             state.Visibility = say.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            bool stop = (Chat.Busy || C.Owner.Voice.Talking) && Box.Text.Trim().Length == 0;   // else it is told something new
-            string act = stop ? "Stop" : "Send";
-            if (AutomationProperties.GetName(send) != act)
-            {
-                AutomationProperties.SetName(send, act);
-                send.ToolTip = act;
-                ((TextBlock)send.Content).Text = stop ? "\uE71A" : "\uE724";
-            }
-            mic.Foreground = listener != null ? C.Accent : C.Ink;
         }
 
         // ---- Listening
@@ -298,78 +380,289 @@ namespace NeatWindows
         }
     }
 
-    // An ordinary window, so that it can stay open beside the program that is asked about.
+    // Opens as a small box over all windows, with the answer under it. That closes by itself when the user goes elsewhere and has
+    // had time to read. A click on it makes it the whole chat: an ordinary window that stays open beside other programs.
     class AssistantWindow : Window
     {
-        static Size last = new Size(460, 600);
+        const double Wide = 560, Edge = 24 /* room for the shadow of the box */, WholeEdge = 12, Grip = 6;
+        const int Settling = 500;      // milliseconds
+
+        static Size last = new Size(484, 624);
 
         readonly Controller owner;
         readonly Widget widget = new Widget { id = "window", kind = "assistant" };
         readonly System.Windows.Threading.DispatcherTimer tick = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1) };
+        readonly System.Windows.Threading.DispatcherTimer look = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(100) };
+        readonly System.Diagnostics.Stopwatch age = new System.Diagnostics.Stopwatch(), away = new System.Diagnostics.Stopwatch();   // since it opened, and since the user left
+        readonly IntPtr before = GetForegroundWindow();
+        readonly List<FrameworkElement> panes = new List<FrameworkElement>();   // what can be seen of the window
+        readonly Rect room;            // of the monitor with the mouse
+        readonly int past;
+        bool small = true, closing;
+        Point? pressed;
+        string cut = "";               // the shape the window has now
 
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr to, IntPtr a, IntPtr b, int how);
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
 
         public AssistantView View { get; private set; }
 
         // Not IsActive: after TakeKeyboard Windows does not always tell that another window came in front.
         public bool InFront { get { return GetForegroundWindow() == new WindowInteropHelper(this).Handle; } }
 
+        string Behind { get { return owner.Config.assistant.window; } }
+
         public AssistantWindow(Controller owner)
         {
             this.owner = owner;
             widget.Check();
+            past = owner.Chat.Busy ? -1 : owner.Chat.Question;
             Title = "NeatWindows assistant";
             Icon = AppIcon.Window();
-            MinWidth = 320;
-            MinHeight = 260;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ShowInTaskbar = false;
+            Topmost = true;
             UseLayoutRounding = true;
             FontFamily = new FontFamily("Segoe UI");
             FontSize = 13;
-            // In the lower right corner of the monitor with the mouse.
+            // Where the search opens: on the monitor with the mouse, a bit above the middle.
             double scale = Glass.Scale();
-            System.Drawing.Rectangle work = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
-            Width = Math.Min(last.Width, work.Width / scale - 32);
-            Height = Math.Min(last.Height, work.Height / scale - 32);
-            Left = work.Right / scale - Width - 16;
-            Top = work.Bottom / scale - Height - 16;
+            System.Drawing.Rectangle work = FreeScreen.For(Forms.Screen.FromPoint(Forms.Cursor.Position)).WorkingArea;
+            room = new Rect(work.Left / scale, work.Top / scale, work.Width / scale, work.Height / scale);
+            Width = Math.Min(Wide + 2 * Edge, room.Width);
+            Left = room.Left + (room.Width - Width) / 2;
+            Top = room.Top + room.Height * 0.2;
+            MaxHeight = room.Bottom - Top;
+            SizeToContent = SizeToContent.Height;
             Restyle();
-            SourceInitialized += delegate { SettingsWindow.PaintTitleBar(this); };
-            Loaded += delegate { Native.TakeKeyboard(this, View.Box); };
+            SourceInitialized += delegate
+            {
+                HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(Edges);
+                Dress();
+            };
+            Loaded += delegate
+            {
+                Appear();
+                Native.TakeKeyboard(this, View.Box);
+                age.Start();
+                away.Start();
+                look.Start();
+            };
+            LayoutUpdated += delegate { Cut(); };
             tick.Tick += delegate { View.Tick(DateTime.Now); };
             tick.Start();
+            look.Tick += delegate { LookIfLeft(); };
             PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
-            Closing += delegate { if (WindowState == WindowState.Normal) last = new Size(ActualWidth, ActualHeight); };
-            Closed += delegate { tick.Stop(); View.Close(); if (owner.Voice.Talking && !owner.Talk.On) owner.Voice.Hush(); };
+            PreviewMouseLeftButtonDown += (s, e) => { pressed = small && OnBox(e.OriginalSource) ? e.GetPosition(this) : (Point?)null; };
+            PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                // Selecting text in the box is no click.
+                if (pressed == null || (e.GetPosition(this) - pressed.Value).Length > 4) return;
+                pressed = null;
+                Dispatcher.BeginInvoke(new Action(Grow));
+            };
+            // Any empty place of the whole chat moves it. Buttons and text keep their clicks.
+            MouseLeftButtonDown += (s, e) => { if (!small && e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+            // Without a title bar it would cover the taskbar, and could not be made small again.
+            StateChanged += delegate { if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal; };
+            Closing += delegate
+            {
+                closing = true;
+                if (small) DesktopLayer.GiveBack(this, before);
+                else if (WindowState == WindowState.Normal) last = new Size(ActualWidth, ActualHeight);
+            };
+            Closed += delegate { tick.Stop(); look.Stop(); View.Close(); if (owner.Voice.Talking && !owner.Talk.On) owner.Voice.Hush(); };
+        }
+
+        static bool OnBox(object source)
+        {
+            var at = source as DependencyObject;
+            if (at is Window) return false;
+            while (at != null && !(at is Button)) at = at is Visual ? VisualTreeHelper.GetParent(at) : LogicalTreeHelper.GetParent(at);
+            return at == null;
+        }
+
+        void LookIfLeft()
+        {
+            if (!small || closing) return;
+            // In its first moment the window that was in front may take the keyboard back. That is not the user leaving.
+            if (age.ElapsedMilliseconds < Settling) { Native.TakeKeyboard(this, View.Box); return; }
+            if (InFront || IsMouseOver || View.Active || GetForegroundWindow() == IntPtr.Zero) { away.Restart(); return; }
+            if (!View.Answering || away.Elapsed.TotalSeconds >= owner.Config.assistant.captions.stay) Close();
+        }
+
+        // The small box becomes the whole chat, in the same place.
+        void Grow()
+        {
+            if (!small || closing) return;
+            small = false;
+            look.Stop();
+            double middle = Left + ActualWidth / 2, top = Top + Edge - WholeEdge;
+            SizeToContent = SizeToContent.Manual;
+            MaxHeight = double.PositiveInfinity;
+            Width = Math.Min(last.Width, room.Width);
+            Height = Math.Min(last.Height, room.Height);
+            MinWidth = 344;
+            MinHeight = 284;
+            Left = Math.Max(room.Left, Math.Min(room.Right - Width, middle - Width / 2));
+            Top = Math.Max(room.Top, Math.Min(room.Bottom - Height, top));
+            ResizeMode = ResizeMode.CanResize;
+            Topmost = false;
+            ShowInTaskbar = true;
+            Restyle();
+            Appear();
+            Native.TakeKeyboard(this, View.Box);
+        }
+
+        void Appear()
+        {
+            if (!SystemParameters.ClientAreaAnimation) return;
+            var time = TimeSpan.FromMilliseconds(small ? 100 : 160);
+            BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(small ? 0 : 0.3, 1, time));
+            if (small || Behind == "blur") return;   // the blur has the shape of the window, and does not grow with it
+            var grow = new ScaleTransform(1, 1);
+            var content = (UIElement)Content;
+            content.RenderTransformOrigin = new Point(0.5, 0);
+            content.RenderTransform = grow;
+            var from = new System.Windows.Media.Animation.DoubleAnimation(0.85, 1, time) { EasingFunction = new System.Windows.Media.Animation.CubicEase() };
+            grow.BeginAnimation(ScaleTransform.ScaleXProperty, from);
+            grow.BeginAnimation(ScaleTransform.ScaleYProperty, from);
         }
 
         // Makes it again in the colours of now.
         public void Restyle()
         {
+            if (closing) return;
+            bool typing = View != null && View.Box.IsKeyboardFocused;
             if (View != null) View.Close();
-            View = new AssistantView();
+            View = new AssistantView { Compact = small, Past = past, Leave = Close };
             View.Start(widget, new WidgetContext(widget) { Owner = owner });
-            Background = Theme.Solid;
-            var body = new Border { Padding = new Thickness(14, 10, 14, 14), Child = View.Build() };
-            ContextMenu menu = new ContextMenu();
-            body.ContextMenu = menu;
-            body.ContextMenuOpening += (s, e) =>
+            panes.Clear();
+            FrameworkElement inside = View.Build();
+            Grid pane = Pane(small ? inside : new Border { Padding = new Thickness(16, 10, 12, 12), Child = inside });
+            if (small)
             {
-                menu.Items.Clear();
-                var box = Mouse.DirectlyOver as DependencyObject;
-                while (box != null && !(box is TextBox)) box = box is Visual ? VisualTreeHelper.GetParent(box) : null;
-                var text = box as TextBox;
-                if (text != null)
+                var both = new StackPanel { Margin = new Thickness(Edge) };
+                both.Children.Add(pane);
+                both.Children.Add(View.Plate);
+                panes.Add(View.Plate);
+                Content = both;
+            }
+            else
+            {
+                pane.Margin = new Thickness(WholeEdge);
+                Content = pane;
+            }
+            var menu = new ContextMenu();
+            var body = (FrameworkElement)Content;
+            body.ContextMenu = menu;
+            body.ContextMenuOpening += (s, e) => FillMenu(menu);
+            if (IsLoaded) Dress();
+            if (typing) View.Box.Focus();
+        }
+
+        // The rounded background, with what is on it.
+        Grid Pane(FrameworkElement inside)
+        {
+            string behind = Behind;
+            var corner = new CornerRadius(Theme.Look.corner);
+            Color solid = ((SolidColorBrush)Theme.Solid).Color;
+            var pane = new Grid();
+            // Has an element of its own: an effect on the background would make the text less sharp. Not behind clear glass: it would be seen through it.
+            if (behind == "solid")
+                pane.Children.Add(new Border
                 {
-                    MenuItem copy = Ui.Item("Copy", text.Copy);
-                    copy.IsEnabled = text.SelectionLength > 0;
-                    menu.Items.Add(copy);
-                    if (!text.IsReadOnly) menu.Items.Add(Ui.Item("Paste", text.Paste));
-                    menu.Items.Add(new Separator());
+                    CornerRadius = corner, Background = Theme.Solid, IsHitTestVisible = false,
+                    Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = small ? 22 : 12, ShadowDepth = small ? 5 : 2, Direction = 270, Opacity = 0.45 }
+                });
+            byte alpha = (byte)(behind == "solid" ? 255 : behind == "clear" ? (Theme.Dark ? 110 : 140) : (Theme.Dark ? 150 : 165));
+            var back = new Border { CornerRadius = corner, Background = Theme.Frozen(Theme.Alpha(solid, alpha)), BorderBrush = Theme.Line, BorderThickness = new Thickness(1) };
+            pane.Children.Add(back);
+            pane.Children.Add(inside);
+            // Over clear glass the words need a shadow to stay readable.
+            if (behind == "clear")
+                inside.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.9, Color = Theme.Dark ? Colors.Black : Colors.White };
+            panes.Add(back);
+            return pane;
+        }
+
+        void FillMenu(ContextMenu menu)
+        {
+            menu.Items.Clear();
+            var box = Mouse.DirectlyOver as DependencyObject;
+            while (box != null && !(box is TextBox)) box = box is Visual ? VisualTreeHelper.GetParent(box) : null;
+            var text = box as TextBox;
+            if (text != null)
+            {
+                MenuItem copy = Ui.Item("Copy", text.Copy);
+                copy.IsEnabled = text.SelectionLength > 0;
+                menu.Items.Add(copy);
+                if (!text.IsReadOnly) menu.Items.Add(Ui.Item("Paste", text.Paste));
+                menu.Items.Add(new Separator());
+            }
+            if (small) menu.Items.Add(Ui.Item("Open the whole chat", Grow));
+            View.Menu(menu, text);
+        }
+
+        // ---- The blur and the edges
+
+        void Dress()
+        {
+            Cut();
+            StartMenu.Blur(this, Behind == "blur", true);
+        }
+
+        // Windows blurs behind the whole window, a rectangle. So with a blur the window is cut to the shape of what is seen.
+        void Cut()
+        {
+            IntPtr h = new WindowInteropHelper(this).Handle;
+            PresentationSource source = PresentationSource.FromVisual(this);
+            if (h == IntPtr.Zero || source == null || closing) return;
+            var parts = new List<Int32Rect>();
+            var rounds = new List<int>();
+            if (Behind == "blur")
+            {
+                Matrix real = source.CompositionTarget.TransformToDevice;
+                foreach (FrameworkElement p in panes)
+                {
+                    if (p.Visibility != Visibility.Visible || p.ActualWidth <= 0 || p.ActualHeight <= 0 || !IsAncestorOf(p)) continue;
+                    Rect r = p.TransformToAncestor(this).TransformBounds(new Rect(p.RenderSize));
+                    r.Transform(real);
+                    parts.Add(new Int32Rect((int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height)));
+                    rounds.Add((int)Math.Round(2 * ((Border)p).CornerRadius.TopLeft * real.M11));
                 }
-                View.Menu(menu, text);
-            };
-            Content = body;
-            if (IsLoaded) SettingsWindow.PaintTitleBar(this);
+            }
+            string now = string.Join("|", parts.Select((p, i) => p + ":" + rounds[i]).ToArray());
+            if (now == cut) return;
+            cut = now;
+            IntPtr all = IntPtr.Zero;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                Int32Rect p = parts[i];
+                IntPtr one = CreateRoundRectRgn(p.X, p.Y, p.X + p.Width + 1, p.Y + p.Height + 1, rounds[i], rounds[i]);
+                if (all == IntPtr.Zero) { all = one; continue; }
+                CombineRgn(all, all, one, 2 /* RGN_OR */);
+                DeleteObject(one);
+            }
+            SetWindowRgn(h, all, true);   // Windows owns it from now on. None: the whole window
+        }
+
+        // The whole chat has no frame of Windows, so its edges are told to Windows here, to resize it.
+        IntPtr Edges(IntPtr h, int message, IntPtr w, IntPtr l, ref bool handled)
+        {
+            if (message != 0x0084 /* WM_NCHITTEST */ || small || panes.Count == 0 || PresentationSource.FromVisual(panes[0]) == null) return IntPtr.Zero;
+            long both = l.ToInt64();
+            Point at = panes[0].PointFromScreen(new Point(unchecked((short)both), unchecked((short)(both >> 16))));
+            int x = at.X < Grip ? 0 : at.X >= panes[0].ActualWidth - Grip ? 2 : 1, y = at.Y < Grip ? 0 : at.Y >= panes[0].ActualHeight - Grip ? 2 : 1;
+            if (x == 1 && y == 1) return IntPtr.Zero;
+            handled = true;
+            return new IntPtr(new[] { 13, 12, 14, 10, 0, 11, 16, 15, 17 }[y * 3 + x]);   // HTTOPLEFT, HTTOP, HTTOPRIGHT, HTLEFT and so on
         }
     }
 }

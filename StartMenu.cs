@@ -195,7 +195,7 @@ namespace NeatWindows
 
             SourceInitialized += delegate
             {
-                if (style == "blur") Blur();
+                if (style == "blur") Blur(this);
                 HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(Wheel);
             };
             Loaded += delegate
@@ -250,15 +250,17 @@ namespace NeatWindows
 
         static string Hex(Brush b) { return ((SolidColorBrush)b).Color.ToString(); }
 
-        void Blur()
+        // What is behind a see-through window is blurred by Windows, or no longer. shaped: only inside the region of the
+        // window (SetWindowRgn). Without that flag Windows blurs the whole rectangle, whatever the region is.
+        internal static void Blur(Window window, bool on = true, bool shaped = false)
         {
-            var accent = new Accent { State = 3, Flags = 2, Color = 0x01000000 };
+            var accent = new Accent { State = on ? 3 : 0, Flags = shaped ? 0x12 : 2, Color = 0x01000000 };
             IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Accent)));
             try
             {
                 Marshal.StructureToPtr(accent, p, false);
                 var data = new Data { Attribute = 19 /* WCA_ACCENT_POLICY */, Value = p, Size = Marshal.SizeOf(typeof(Accent)) };
-                SetWindowCompositionAttribute(new WindowInteropHelper(this).Handle, ref data);
+                SetWindowCompositionAttribute(new WindowInteropHelper(window).Handle, ref data);
             }
             finally { Marshal.FreeHGlobal(p); }
         }

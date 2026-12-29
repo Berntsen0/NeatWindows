@@ -86,7 +86,9 @@ A chat with an AI of your own. Connect it once in **Settings > AI assistant**:
 2. Choose the **chat model**, or leave it empty for the usual one.
 3. Click **Test**.
 
-Then open it as a widget, with a hotkey, from the menu of the icon by the clock, or with **Open** on that page. The widget and the window show the same conversation, which lasts until **New chat** or until NeatWindows exits. Enter sends, Shift+Enter starts a new line. If you send something while it still works, it stops and does that instead. Closing the window does not stop the AI; the stop button does, together with the commands it had started.
+Then open it as a widget, with a hotkey, from the menu of the icon by the clock, or with **Open** on that page. Except for the widget, that opens a small box: ask, and the answer comes under it. Click the box or the answer for the whole chat. Esc closes either one. The small box also closes by itself when you go elsewhere, after you had time to read the answer. The whole chat stays open; drag it by any empty place, and resize it at its edges. **Background** in the settings makes both solid, clear or blurred.
+
+The widget and the window show the same conversation, which lasts until **New chat** or until NeatWindows exits. Enter sends, Shift+Enter starts a new line. If you send something while it still works, it stops and does that instead. Closing the window does not stop the AI; the stop button does, together with the commands it had started.
 
 **Full access** is off at first. The AI can then read files and look things up, but not change anything. With it on, it can run commands, download, install, update and repair things with your rights. It is told to ask before it deletes something, but an AI can make mistakes, and a web page or file that it reads can try to mislead it. Keep a backup of what matters.
 
@@ -101,7 +103,7 @@ Then open it as a widget, with a hotkey, from the menu of the icon by the clock,
 | Voice keys | it works or talks | Listens to something new, and does that instead |
 | Esc twice within a second | always | Stops everything |
 
-**The small text** shows the newest messages over other programs meanwhile, and what is heard. When you begin with something new, the last question and answer go from it; the AI still knows them, and they are in the chat. Clicks go through it. You choose its place, width, text size, background, how many messages, and how long it stays, or turn it off. While it listens, a glow lies around the screen, and a violet one while it talks. That can be turned off too.
+**The small text** shows the newest messages over other programs meanwhile, and what is heard. When you begin with something new, the last question and answer go from it; the AI still knows them, and they are in the chat. Clicks go through it. You choose its place, width, text size, background, how many messages, and how long it stays, or turn it off. If a game in full screen hides that monitor, the text, the glow and the small box use another one, if you have it. While it listens, a glow lies around the screen, and a violet one while it talks. That can be turned off too.
 
 **Voices.** Choose one of Windows, or download ten natural ones (154 MB, once). They are the free [Supertonic 3](https://github.com/supertone-inc/supertonic), run on your PC, and speak English, Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. For other languages a voice of Windows is used. They need about 350 MB of memory while you talk, and let go of it three minutes later.
 

@@ -371,17 +371,32 @@ namespace NeatWindows
         public static readonly Color Speaks = Color.FromRgb(155, 123, 255);
 
         readonly List<Window> edges = new List<Window>();
+        readonly DispatcherTimer follow = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(500) };
         VoiceState now = VoiceState.Quiet;
+        Forms.Screen begun, screen;    // where the mouse was, and where it is shown: elsewhere if a game hides it there
+
+        public Glow()
+        {
+            follow.Tick += delegate { if (FreeScreen.For(begun).DeviceName != screen.DeviceName) Draw(now); };
+        }
 
         public void Show(VoiceState state)
         {
             if (state == now) return;
             now = state;
+            begun = Forms.Screen.FromPoint(Forms.Cursor.Position);
+            Draw(state);
+            if (state == VoiceState.Quiet) follow.Stop(); else follow.Start();
+        }
+
+        void Draw(VoiceState state)
+        {
             foreach (Window w in edges) w.Close();
             edges.Clear();
             if (state == VoiceState.Quiet) return;
             Color colour = state == VoiceState.Listening ? Theme.AccentOf(null) : Speaks;
-            System.Drawing.Rectangle all = Forms.Screen.FromPoint(Forms.Cursor.Position).Bounds;
+            screen = FreeScreen.For(begun);
+            System.Drawing.Rectangle all = screen.Bounds;
             int deep = (int)(Deep * Glass.Scale());
             Edge(colour, new Point(0, 0), new Point(0, 1), all.Left, all.Top, all.Width, deep);
             Edge(colour, new Point(0, 1), new Point(0, 0), all.Left, all.Bottom - deep, all.Width, deep);
