@@ -336,6 +336,7 @@ namespace NeatWindows
                     WindowsNotes.Restore(c.notifications.bannersBefore);
                     c.notifications.bannersBefore.Clear();
                 }
+                WindowsNotes.Unmute(c.notifications);
                 if (c.taskbar.lockedLayout != 0) KeyboardLock.Stop(c.taskbar.shortcutsBefore);
                 bool realIcons = c.realIcons;
                 c.realIcons = false;

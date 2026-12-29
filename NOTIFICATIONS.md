@@ -34,6 +34,10 @@ Claude Code reports through hooks in `%USERPROFILE%\.claude\settings.json`. Each
 
 NeatWindows reads the logs in `%USERPROFILE%\.codex\sessions`. Nothing in Codex needs to be set up. Codex does not log its requests for approval, so those give no dot; its questions do.
 
+## Windows' notification sounds
+
+**Turn off Windows notification sounds** (under **Sounds**, off at first) silences the notifications of all programs, also while the dots are off. It is the same as **Allow notifications to play sounds** in Windows' own settings, and needs no administrator. The old value is kept in `config.json` and put back when the setting is turned off or NeatWindows exits. The tunes of the dots are still heard, and so are sounds that a program plays itself, such as Discord's, and other sounds of Windows, such as the one for an error.
+
 ## Windows' banners
 
 With **Hide Windows' banners** on, `ShowBanner` is set to 0 for each program under `HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings`. The old values are kept in `config.json` and put back when the setting is turned off or NeatWindows exits. A program that sends its very first notification may still show one banner.

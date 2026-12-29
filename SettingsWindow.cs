@@ -269,6 +269,9 @@ namespace NeatWindows
             card = Section(body, "Sounds");
             Switch(card, "Sounds", "A short tune, different for each kind, when a dot comes or its number grows.",
                 o.sound, on => owner.Config.notifications.sound = on);
+            Switch(card, "Turn off Windows notification sounds",
+                "For all programs that notify through Windows. The tunes of the dots, and sounds that programs play themselves, are still heard. Put back when NeatWindows exits.",
+                o.muteWindows, on => owner.Config.notifications.muteWindows = on);
             Row(card, "Pause between sounds", "The same tune is not played again sooner than this.",
                 Slider("Pause between sounds", 3, 60, 1, o.soundPause, v => v.ToString("0") + " s",
                     v => { owner.Config.notifications.soundPause = (int)Math.Round(v); owner.SaveSoon(); }));

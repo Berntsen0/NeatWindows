@@ -81,6 +81,7 @@ try {
   # An edit of the file while the window is open.
   $o = Config; $o.folders[1].name = 'zz NW edited'; $o.folders[1].apps = @("$desk\zz NW new.txt"); $o.hidden = @("$desk\zz NW new.txt"); (Get-Item "$desk\zz NW new.txt").Attributes = 'Hidden'; [IO.File]::WriteAllText($cfg, ($o | ConvertTo-Json -Depth 6))
   Check 'an edited file is shown at once' { Named 'zz NW edited' }
+  Pick 'Pages' 'Notifications'; Flip 'Turn off Windows notification sounds'; Check 'turn off Windows notification sounds' { (Config).notifications.muteWindows }; Shot 'notifications'
   Pick 'Pages' 'About'; Shot 'about'
   # Go back to the copy made at the start: only the files in its folders are hidden afterwards.
   $first = (Get-ChildItem "$work\backups")[0].LastWriteTime.ToString('d MMMM yyyy, HH:mm', [Globalization.CultureInfo]::CurrentCulture)

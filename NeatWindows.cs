@@ -523,7 +523,8 @@ namespace NeatWindows
                         string id;
                         if (config.ids.TryGetValue(h, out id)) next.ids[h] = id;
                     }
-            // Nor what Windows had before its banners were turned off.
+            // Nor what Windows had before its banners and notification sounds were turned off.
+            if (config != null) next.notifications.soundBefore = config.notifications.soundBefore;
             if (config != null)
                 foreach (var b in config.notifications.bannersBefore)
                     next.notifications.bannersBefore[b.Key] = b.Value;

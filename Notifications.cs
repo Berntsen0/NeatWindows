@@ -29,6 +29,7 @@ namespace NeatWindows
         public bool codex { get; set; }
         public bool others { get; set; }        // other programs' notifications
         public bool hideBanners { get; set; }   // Windows' own banners, while NeatWindows runs
+        public bool muteWindows { get; set; }   // the sounds of Windows' notifications, while NeatWindows runs
         public string app { get; set; }         // Discord application ID; empty takes the Discord widget's
         public string people { get; set; }      // whose direct messages; empty takes the Discord widget's
         public bool sound { get; set; }         // a tune when a dot comes or its number grows
@@ -37,6 +38,7 @@ namespace NeatWindows
         public Dictionary<string, int> volumes { get; set; }    // in percent, by kind of dot
         public List<string> screensOff { get; set; }   // device names of the screens without dots
         public Dictionary<string, int> bannersBefore { get; set; }   // what Windows had, to put back
+        public int? soundBefore { get; set; }   // the same for the sounds: -1 for nothing, null if they are not turned off
 
         public NotificationOptions() { on = claude = codex = others = hideBanners = sound = true; soundPause = 10; }
 
@@ -138,6 +140,22 @@ namespace NeatWindows
             }
             if (!o.on || !o.others) { seen = null; notes.Clear(); }
             Banners(o.on && o.others && o.hideBanners);
+            WindowsSounds(o.muteWindows);   // also without the dots
+        }
+
+        void WindowsSounds(bool mute)
+        {
+            if (!real) return;
+            try
+            {
+                if (mute) WindowsNotes.Mute(Options, owner.Save);
+                else if (Options.soundBefore != null)
+                {
+                    WindowsNotes.Unmute(Options);
+                    owner.Save();
+                }
+            }
+            catch (Exception ex) { owner.Log("Windows' notification sounds: " + ex.Message); }
         }
 
         void Banners(bool hide)
@@ -692,6 +710,7 @@ namespace NeatWindows
             foreach (Window window in windows.Values) window.Close();
             windows.Clear();
             Banners(false);
+            WindowsSounds(false);
         }
     }
 }

@@ -37,6 +37,7 @@ Some of what NeatWindows does is also what harmful programs do, so here is what,
 | Takes a picture of the screen when it shows a blurred or glass background | To draw the blur. They stay in memory and are not saved or sent | [FolderView.cs](FolderView.cs), [Glass.cs](Glass.cs) |
 | Reads Codex's session logs, and is told by Claude Code's hooks if you add them, only while the dots are on | To show when they finish or wait for you | [AgentSignals.cs](AgentSignals.cs) |
 | Reads other programs' notifications and turns off their banners, only while the dots are on | To show dots instead. The banners come back when it exits | [WindowsNotes.cs](WindowsNotes.cs) |
+| Turns off the sounds of Windows notifications, only if you turn that on | For a quiet PC. The sounds come back when it exits | [WindowsNotes.cs](WindowsNotes.cs) |
 | If you run it as administrator: starts itself again with the ordinary rights that Explorer has | Windows does not let you drop icons on a program that has more rights than Explorer | [Rights.cs](Rights.cs) |
 | Asks for administrator rights when you put an icon from the desktop of all users in a folder, take it out or delete it | Only an administrator can hide or show those. If you say no, the icon stays as it is | [DesktopFiles.cs](DesktopFiles.cs) |
 | Reads the company name in a program, and Windows' own list of games | To suggest a name such as "Games" for a new folder | [Naming.cs](Naming.cs) |
