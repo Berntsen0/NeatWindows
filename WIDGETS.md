@@ -86,7 +86,7 @@ A chat with an AI of your own. Connect it once in **Settings > AI assistant**:
 2. Choose the **chat model**, or leave it empty for the usual one.
 3. Click **Test**.
 
-Then open it as a widget, with a hotkey, from the menu of the icon by the clock, or with **Open** on that page. Except for the widget, that opens a small box: ask, and the answer comes under it. Click the box or the answer for the whole chat. Esc closes either one. The small box also closes by itself when you go elsewhere, after you had time to read the answer. The whole chat stays open; drag it by any empty place, and resize it at its edges. **Background** in the settings makes both solid, clear or blurred.
+Then open it as a widget, with a hotkey, from the menu of the icon by the clock, or with **Open** on that page. Except for the widget, that opens a small box: ask, and the answer comes in the same box. You choose its place, width and text size in the settings. Click the box or the answer for the whole chat. Esc closes either one. The small box also closes by itself when you go elsewhere, after you had time to read the answer. The whole chat stays open; drag it by any empty place, and resize it at its edges. **Background** in the settings makes both solid, clear or blurred.
 
 The widget and the window show the same conversation, which lasts until **New chat** or until NeatWindows exits. Enter sends, Shift+Enter starts a new line. If you send something while it still works, it stops and does that instead. Closing the window does not stop the AI; the stop button does, together with the commands it had started.
 

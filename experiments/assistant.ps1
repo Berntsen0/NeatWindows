@@ -1,8 +1,8 @@
 # The AI assistant with pretend programs and a pretend server: its window, settings page, hotkey, answers, steps, errors,
 # stopping, going on with a conversation, and full access. No real AI is asked and nothing is sent to the internet.
-# -part runs only some of it: page (the settings), chat (Claude Code), programs (the others), api, keys, widget, voice, talk and norwegian (only in the VM; voice downloads the natural and the small Norwegian voices, 306 MB, and norwegian the speech recognition of Norwegian and English, 1.4 GB). They do not need each other.
+# -part runs only some of it: small (the box that the chat opens as), page (the settings), chat (Claude Code), programs (the others), api, keys, widget, voice, talk and norwegian (only in the VM; voice downloads the natural and the small Norwegian voices, 306 MB, and norwegian the speech recognition of Norwegian and English, 1.4 GB). They do not need each other.
 param([string]$part = 'all')
-$parts = 'page', 'chat', 'programs', 'api', 'keys', 'widget', 'voice', 'talk', 'norwegian'
+$parts = 'small', 'page', 'chat', 'programs', 'api', 'keys', 'widget', 'voice', 'talk', 'norwegian'
 $wanted = if ($part -eq 'all') { $parts } else { @($part -split '[, ]+' | Where-Object { $_ }) }
 foreach ($p in $wanted) { if ($p -notin $parts) { "unknown part '$p'; use: $($parts -join ', ')"; exit 1 } }
 $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -17,6 +17,14 @@ public static class In {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, IntPtr e);
+  [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  // Only if this window is under it: a click must never land in something of the user.
+  public static bool Click(IntPtr h, int x, int y) {
+    if (WindowFromPoint(new PT { X = x, Y = y }) != h) return false;
+    SetCursorPos(x, y); System.Threading.Thread.Sleep(40); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); return true; }
   public static RC Rect(IntPtr h) { RC r; GetWindowRect(h, out r); return r; }
 }
 "@
@@ -48,6 +56,14 @@ function Small { $w = Window 'NeatWindows captions'; if ($w) { @($w.FindAll($all
 function Watch($until, $ms = 25000) { $script:seen = @(); $t = [Diagnostics.Stopwatch]::StartNew(); do { $now = Small; if ($now -and $now -notin $seen) { $script:seen += $now }; Start-Sleep -Milliseconds 40 } while ($t.ElapsedMilliseconds -lt $ms -and -not (& $until)); "      it showed: $($seen -join ' // ')" }
 function Voice-Key { Key 0x84; Key 0x84 $true }
 function Told { if (Test-Path "$work\claude.said") { ((Said-To claude) -split "`n")[0] } }
+# The chat opens as a small box, and a click on that makes it the whole chat. Only that has the line with the model.
+function Whole { $w = Window; if ($w) { [bool]$w.FindFirst($all, (New-Object $P $A::AutomationIdProperty, 'assistant model')) } }
+function Click-Box { $b = (Named 'Ask the assistant' (Window) Edit).Current.BoundingRectangle; [In]::Click([IntPtr](Window).Current.NativeWindowHandle, [int]($b.X + $b.Width / 2), [int]($b.Y + $b.Height / 2)) | Out-Null }
+function Open-Small { if (-not (Window)) { Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait; WaitFor { Window } | Out-Null } }
+function Open-Chat { Open-Small; if (-not (Whole)) { Start-Sleep -Milliseconds 700; Click-Box; if (-not (WaitFor { Whole })) { throw "a click does not open the whole chat  [in front: $([Desk]::Front())]" } } }
+function Close-Chat { (Window).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); WaitFor { -not (Window) } | Out-Null }
+# What the small box shows under or above what is typed.
+function Shown($kind) { @((Window).FindAll($all, (New-Object $P $A::AutomationIdProperty, "captions $kind")) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name }) }
 function Head { (Window).FindFirst($all, (New-Object $P $A::AutomationIdProperty, 'assistant model')).Current.Name }
 
 # ---- One pretend program for all four. It keeps what it was given, and answers by what was said.
@@ -66,7 +82,7 @@ switch ($kind) {
     if ([IO.File]::ReadAllText("$PSScriptRoot\claude.args") -match '--append-system-prompt-file "([^"]+)"') { Copy-Item -LiteralPath $Matches[1] "$PSScriptRoot\claude.about" -Force }
     Say @{ type='system'; subtype='init'; session_id=$id; model='pretend-claude' }
     if ($said -match 'SLOW|BRIEF') { Say @{ type='stream_event'; event=@{ type='content_block_start'; content_block=@{ type='text' } } }; Say @{ type='stream_event'; event=@{ type='content_block_delta'; delta=@{ type='text_delta'; text='I will look at that first. It takes a moment.' } } } }
-    if ($said -match 'BRIEF') { Start-Sleep 6 }
+    if ($said -match 'BRIEF') { Start-Sleep 6; Set-Content "$PSScriptRoot\brief.done" 1 }
     if ($said -match 'SLOW') { Say @{ type='assistant'; message=@{ content=@(@{ type='tool_use'; name='Bash'; input=@{ command='wait' } }) } }; Set-Content "$PSScriptRoot\slow.pid" $PID; Start-Sleep 60 }
     if ($said -match 'REFUSED') { Say @{ type='result'; subtype='success'; is_error=$true; result='Not logged in'; session_id=$id }; exit 1 }
     Say @{ type='stream_event'; event=@{ type='content_block_start'; content_block=@{ type='text' } } }
@@ -143,6 +159,58 @@ try {
   Start-Sleep -Milliseconds 1200
   Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait
   Check 'the chat opens' { Window }
+  if ('small' -in $wanted) {
+  Check 'as a small box, with the keyboard in it' { -not (Whole) -and $A::FocusedElement.Current.Name -eq 'Ask the assistant' }
+  Check 'and without an AI it says so' { (Shown 'error') -match 'Connect your own AI' }
+  Close-Chat
+  function Set-Popup($place, $width, $font) {
+    Configure { param($c) $c.assistant.provider = 'claude'; $c.assistant | Add-Member popup @{ place=$place; width=$width; font=$font } -Force }
+    Start-Sleep -Milliseconds 1700   # nothing shows that the settings were read
+  }
+  $scale = Get-Scale
+  Set-Popup 'upper middle' 560 13; Open-Small
+  $one = [In]::Rect([IntPtr](Window).Current.NativeWindowHandle)
+  Ask "Hallo $aao"
+  Check 'the answer comes in the small box, under the question' { (Shown 'user') -contains "Hallo $aao" -and "$(Shown 'reply')" -match 'Done' -and (Ready) -and -not (Whole) }
+  $two = [In]::Rect([IntPtr](Window).Current.NativeWindowHandle)
+  Check 'the box grows down for it, and stays where it was' { $two.T -eq $one.T -and $two.L -eq $one.L -and $two.B -gt $one.B }
+  Shot 'small'
+  Click-Box
+  Check 'a click makes it the whole chat, with the conversation' { (Whole) -and (Texts 'You') -contains "Hallo $aao" }
+  Check 'and the keyboard is in its box' { $A::FocusedElement.Current.Name -eq 'Ask the assistant' }
+  Shot 'whole'
+  Press 'Close'
+  Check 'which its button closes' { -not (Window) }
+  Open-Small; Start-Sleep -Milliseconds 700
+  Check 'opened again it is small, without the old answer' { -not (Whole) -and @(Shown 'reply').Count -eq 0 }
+  Key 0x1B; Key 0x1B $true
+  Check 'Esc closes it' { -not (Window) }
+  # Its place and size.
+  $all0 = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position).Bounds
+  Set-Popup 'bottom right' 400 18; Open-Small; Start-Sleep -Milliseconds 300
+  $one = [In]::Rect([IntPtr](Window).Current.NativeWindowHandle)
+  Check 'it has the chosen width (and room for its shadow)' { [Math]::Abs(($one.R - $one.L) - 448 * $scale) -le 2 }
+  Check 'and the chosen place' { [Math]::Abs($all0.Right - $one.R) -le 80 -and $one.B -gt $all0.Top + $all0.Height * 0.8 }
+  $at = (Named 'Ask the assistant' (Window) Edit).Current.BoundingRectangle.Y
+  Ask 'More'
+  Check 'there the answer is above the question field, which does not move' { $e = (Window).FindFirst($all, (New-Object $P $A::AutomationIdProperty, 'captions reply')); $now = (Named 'Ask the assistant' (Window) Edit).Current.BoundingRectangle.Y; $e -and $e.Current.BoundingRectangle.Bottom -le $now -and [Math]::Abs($now - $at) -le 2 }
+  Shot 'small-bottom'
+  Start-Process $exe -ArgumentList "`"$cfg`" --settings" -Wait
+  Check 'it closes by itself some time after the user went elsewhere' { WaitFor { -not (Window) } 14000 }
+  # The settings show each change for a moment.
+  $set = { Window 'NeatWindows settings' }
+  WaitFor { (Named 'AI assistant' (& $set) ListItem).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); $true } | Out-Null
+  WaitFor { Named 'Width of the small box' (& $set) Slider } | Out-Null
+  (Named 'Width of the small box' (& $set) Slider).GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).SetValue(700)
+  Check 'a change in the settings shows an example' { Window 'NeatWindows assistant example' }
+  Check 'and is saved' { (Config).assistant.popup.width -eq 700 -and (Config).assistant.popup.place -eq 'bottom right' }
+  Check 'the example goes away, without the keyboard' { -not (Window 'NeatWindows assistant example') -and [Desk]::Front() -like "*'NeatWindows settings'*" }
+  (& $set).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+  Set-Popup 'upper middle' 560 13
+  Open-Chat; Press 'New chat'; Close-Chat
+  Configure { param($c) $c.assistant.provider = '' }; Start-Sleep -Milliseconds 1700
+  }
+  Open-Chat
   if ('page' -in $wanted) {
   Check 'and without an AI it offers to connect one' { Named 'Connect an AI' (Window) Button }
   Press 'Connect an AI'
@@ -280,7 +348,9 @@ try {
   Check 'the chat closes' { -not (Window) }
   Keys-Down
   Check 'the hotkey opens it, with what was typed before' { (Named 'Ask the assistant' (Window) Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq 'half a question' }
-  Check 'and the conversation' { (Texts 'You') -contains 'Without' }
+  Check 'as the small box' { -not (Whole) }
+  Open-Chat
+  Check 'and a click shows the conversation' { (Texts 'You') -contains 'Without' }
   Check 'with the keyboard in the box' { $A::FocusedElement.Current.Name -eq 'Ask the assistant' }
   # Another window comes in front. The hotkey then has to bring the chat back, and not close it.
   Start-Process $exe -ArgumentList "`"$cfg`" --settings" -Wait
@@ -315,7 +385,7 @@ try {
   (Window 'NeatWindows settings').GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
   }
   if ('widget' -in $wanted) {
-  if (-not (Window)) { Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait; WaitFor { Window } | Out-Null }
+  Open-Chat
   Provider 'claude' 'Claude Code'; Press 'New chat'
   Press 'Assistant settings'; WaitFor { Window 'NeatWindows settings' } | Out-Null
   Press 'Add assistant widget' (Window 'NeatWindows settings')
@@ -334,7 +404,7 @@ try {
   # Listening. Not on a PC with a user: it would turn on their microphone. The VM has nobody who speaks, so only what is said then is checked.
   if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox') { 'SKIPPED: the voice is only tried in the VM' }
   else {
-    if (-not (Window)) { Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait; WaitFor { Window } | Out-Null }
+    Open-Chat
     Provider 'claude' 'Claude Code'; Press 'New chat'
     function Glows { @($A::RootElement.FindAll('Children', (New-Object $P $A::NameProperty, 'NeatWindows glow'))).Count }
     $script:lit = 0
@@ -408,7 +478,7 @@ try {
   if ('talk' -in $wanted) {
   if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox') { 'SKIPPED: talking is only tried in the VM' }
   else {
-    if (-not (Window)) { Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait; WaitFor { Window } | Out-Null }
+    Open-Chat
     Provider 'claude' 'Claude Code'; Press 'New chat'
     Configure { param($c) $c.assistant.voiceKeys = @('F21'); $c.assistant.captions = @{ on = $true; stay = 3; messages = 3 } }
     Check 'the settings are read' { (Config).assistant.captions.width -eq 340 -and (Config).assistant.captions.stay -eq 3 }
@@ -439,7 +509,7 @@ try {
     Check 'Esc once does nothing' { Get-Process -Id (Get-Content "$work\slow.pid") -ErrorAction Stop }
     Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 150; Key 0x1B; Key 0x1B $true
     Check 'twice stops everything' { -not (Get-Process -Id (Get-Content "$work\slow.pid") -ErrorAction Ignore) }
-    Speak 'BRIEF ASKS'; Watch { $seen -match '^Talking' -and $now -match '^Working' }; Speak '...'; WaitFor { (Small) -match '^Listening.*Shall I' } 12000 | Out-Null
+    Speak 'BRIEF ASKS'; Watch { $seen -match '^Talking' -and $now -match '^Working' }; Speak '...'; WaitFor { Test-Path "$work\brief.done" } 12000 | Out-Null; Start-Sleep -Milliseconds 800   # the answer comes right after it, and is not shown while something new is asked
     Voice-Key; Watch { $seen -match '^Talking' -and $now -match '^Listening' } 15000
     Check 'an answer that came while it listened is read afterwards, and its question heard' { @($seen -match '^Talking').Count -gt 0 -and $seen[-1] -match '^Listening' }
     Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 150; Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 300
@@ -462,7 +532,7 @@ try {
   if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox') { 'SKIPPED: the Norwegian speech recognition is only tried in the VM' }
   else {
     $folder = "$env:LOCALAPPDATA\NeatWindows\speech"; if (Test-Path $folder) { Remove-Item $folder -Recurse }   # of a test that was cut off
-    if (-not (Window)) { Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait; WaitFor { Window } | Out-Null }
+    Open-Chat
     Provider 'claude' 'Claude Code'; Press 'New chat'
     Configure { param($c) $c.assistant.voiceKeys = @('F21'); $c.assistant.captions = @{ on = $true; stay = 3; messages = 3 }; $c.assistant | Add-Member speech 'norwegian' -Force }
     Start-Sleep -Milliseconds 1500

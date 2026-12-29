@@ -336,13 +336,14 @@ namespace NeatWindows
             FontSize = o.font;
             // Dark whatever the look is: it lies over anything, and white on dark can be read there.
             plate.Background = Theme.Frozen(Color.FromArgb((byte)(255 * o.opacity / 100), 18, 20, 24));
-            Fill(list, newest, state, o.font, 6);
+            Fill(list, newest, state, o.font, 6, Colors.White, true);
             if (!IsVisible) Show();
             Place();
         }
 
-        // Also for the answer under the small box of the chat. most: lines of each message.
-        public static void Fill(StackPanel list, List<ChatLine> newest, string state, double font, int most)
+        // Also for the answer under the small box of the chat. most: lines of each message. edge: the
+        // text gets one of its own, for when there is not much behind it.
+        public static void Fill(StackPanel list, List<ChatLine> newest, string state, double font, int most, Color ink, bool edge)
         {
             list.Children.Clear();
             if (state.Length > 0)
@@ -353,7 +354,7 @@ namespace NeatWindows
                     Width = 6, Height = 6, Margin = new Thickness(0, 1, 6, 0), VerticalAlignment = VerticalAlignment.Center,
                     Fill = state == "Talking" ? Theme.Frozen(Glow.Speaks) : state == "Working" || state == "Writing it down" ? Theme.Frozen(Color.FromRgb(230, 180, 80)) : Theme.Accent(null)
                 });
-                TextBlock what = Line(state, 0.6);
+                TextBlock what = Line(state, 0.6, ink, edge);
                 what.FontSize = Math.Max(9, font - 2);
                 AutomationProperties.SetAutomationId(what, "captions state");
                 row.Children.Add(what);
@@ -362,24 +363,23 @@ namespace NeatWindows
             foreach (ChatLine l in newest)
             {
                 string text = Regex.Replace(l.Text.Trim(), @"\s*\n\s*", "\n");
-                TextBlock t = Line(text, l.Kind == ChatKind.Reply ? 1 : l.Kind == ChatKind.Error ? 0.95 : 0.65);
+                TextBlock t = Line(text, l.Kind == ChatKind.Reply ? 1 : l.Kind == ChatKind.Error ? 0.95 : 0.65, ink, edge);
                 t.Margin = new Thickness(0, 2, 0, 0);
                 t.LineHeight = Math.Round(font * 1.35);
                 t.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
                 t.MaxHeight = t.LineHeight * (l.Kind == ChatKind.Step ? 1 : most);   // all of it is in the chat
-                if (l.Kind == ChatKind.Error) t.Foreground = Theme.Frozen(Color.FromRgb(255, 170, 150));
+                if (l.Kind == ChatKind.Error) t.Foreground = Theme.Frozen(ink.R > 128 ? Color.FromRgb(255, 170, 150) : Color.FromRgb(170, 40, 20));
                 AutomationProperties.SetAutomationId(t, "captions " + l.Kind.ToString().ToLowerInvariant());
                 list.Children.Add(t);
             }
         }
 
-        static TextBlock Line(string text, double strong)
+        static TextBlock Line(string text, double strong, Color ink, bool edge)
         {
             return new TextBlock
             {
-                Text = text, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.Frozen(Theme.Alpha(Colors.White, (byte)(255 * strong))),
-                // Without much behind it the text needs an edge of its own.
-                Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 3, ShadowDepth = 0, Opacity = 0.9, Color = Colors.Black }
+                Text = text, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.Frozen(Theme.Alpha(ink, (byte)(255 * strong))),
+                Effect = !edge ? null : new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 3, ShadowDepth = 0, Opacity = 0.9, Color = Colors.Black }
             };
         }
 

@@ -26,13 +26,15 @@ namespace NeatWindows
         Listener listener;
         string before = "";            // what was in the box before it listened
 
-        // For the window. Compact: only the box, and the newest answer on a plate of its own.
+        // For the window. Compact: only the box, and the newest answer with it.
         public bool Compact;
-        public int Past = -1;          // the question that is over: the plate shows only what comes after it
+        public bool Upward;            // the answer is above the box, which so stays where it is at the bottom of the screen
+        public bool Example;           // shows a pretend answer, for the settings
+        public int Past = -1;          // the question that is over: it shows only what comes after it
         public Action Leave;           // closes the window; null in a widget
-        public Border Plate { get; private set; }
+        Border plate;                  // what the answer is in
         readonly StackPanel answer = new StackPanel();
-        string answered;               // what is on the plate
+        string answered;               // what is in it now
 
         public TextBox Box { get; private set; }
         Chat Chat { get { return C.Owner.Chat; } }
@@ -106,7 +108,8 @@ namespace NeatWindows
 
         FrameworkElement BuildCompact()
         {
-            DockPanel field = Field(18);
+            PopupOptions o = C.Owner.Config.assistant.popup;
+            DockPanel field = Field(o.font + 5);
             field.Margin = new Thickness(6, 8, 8, 8);
             TextBlock sign = Symbol('\uE8F2', 18);
             sign.Foreground = C.Faint;
@@ -114,9 +117,12 @@ namespace NeatWindows
             sign.Margin = new Thickness(10, 0, 6, 0);
             DockPanel.SetDock(sign, Dock.Left);
             field.Children.Insert(0, sign);
-            Plate = new Border { Child = answer, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 9), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+            plate = new Border { Child = answer, BorderBrush = Theme.Line, BorderThickness = new Thickness(0, Upward ? 0 : 1, 0, Upward ? 1 : 0), Margin = new Thickness(1, 0, 1, 0), Padding = new Thickness(16, 9, 16, 12), Visibility = Visibility.Collapsed };
+            var both = new StackPanel();
+            both.Children.Add(field);
+            both.Children.Insert(Upward ? 0 : 1, plate);
             Follow();
-            return field;
+            return both;
         }
 
         // The box to type in, with its buttons.
@@ -272,9 +278,15 @@ namespace NeatWindows
         // As the small text while talking without the chat: the newest question and what came of it.
         void ShowAnswer(string doing)
         {
-            CaptionOptions o = C.Owner.Config.assistant.captions;
+            double font = C.Owner.Config.assistant.popup.font;
             var lines = new List<ChatLine>();
-            if (Answering)
+            if (Example)
+            {
+                doing = "";
+                lines.Add(new ChatLine { Kind = ChatKind.User, Text = "Is there an update for Discord?" });
+                lines.Add(new ChatLine { Kind = ChatKind.Reply, Text = "Yes, a small one. Shall I install it?" });
+            }
+            else if (Answering)
             {
                 int from = Math.Max(0, Chat.Lines.FindLastIndex(l => l.Kind == ChatKind.User));
                 for (int i = from; i < Chat.Lines.Count; i++)
@@ -282,13 +294,12 @@ namespace NeatWindows
                 if (lines.Count > 3) lines.RemoveRange(1, lines.Count - 3);
             }
             string wrong = Chat.Problem ?? heard;
-            if (wrong.Length > 0 && listener == null) lines.Add(new ChatLine { Kind = ChatKind.Error, Text = wrong });
-            string now = doing + "|" + o.font + "|" + o.opacity + "|" + string.Join("|", lines.Select(l => l.Kind + l.Text).ToArray());
+            if (wrong.Length > 0 && listener == null && !Example) lines.Add(new ChatLine { Kind = ChatKind.Error, Text = wrong });
+            string now = doing + "|" + string.Join("|", lines.Select(l => l.Kind + l.Text).ToArray());
             if (now == answered) return;
             answered = now;
-            Plate.Visibility = doing.Length == 0 && lines.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            Plate.Background = Theme.Frozen(Color.FromArgb((byte)Math.Max(1, 255 * o.opacity / 100), 18, 20, 24));   // never nothing: it is clicked
-            Captions.Fill(answer, lines, doing, o.font, 10);
+            plate.Visibility = doing.Length == 0 && lines.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            Captions.Fill(answer, lines, doing, font, 10, C.InkColor, false);
         }
 
         void ShowState()
@@ -380,11 +391,11 @@ namespace NeatWindows
         }
     }
 
-    // Opens as a small box over all windows, with the answer under it. That closes by itself when the user goes elsewhere and has
+    // Opens as a small box over all windows, with the answer in it. That closes by itself when the user goes elsewhere and has
     // had time to read. A click on it makes it the whole chat: an ordinary window that stays open beside other programs.
     class AssistantWindow : Window
     {
-        const double Wide = 560, Edge = 24 /* room for the shadow of the box */, WholeEdge = 12, Grip = 6;
+        const double Free = 12 /* to the edge of the screen */, Edge = 24 /* room for the shadow of the box */, WholeEdge = 12, Grip = 6;
         const int Settling = 500;      // milliseconds
 
         static Size last = new Size(484, 624);
@@ -398,6 +409,8 @@ namespace NeatWindows
         readonly List<FrameworkElement> panes = new List<FrameworkElement>();   // what can be seen of the window
         readonly Rect room;            // of the monitor with the mouse
         readonly int past;
+        readonly bool example;         // for the settings: only to look at, for a moment
+        static AssistantWindow shown;  // the example
         bool small = true, closing;
         Point? pressed;
         string cut = "";               // the shape the window has now
@@ -415,12 +428,30 @@ namespace NeatWindows
 
         string Behind { get { return owner.Config.assistant.window; } }
 
-        public AssistantWindow(Controller owner)
+        PopupOptions Popup { get { return owner.Config.assistant.popup; } }
+        bool Upward { get { return Popup.place.StartsWith("bottom"); } }
+
+        // For the settings: how the small box looks and where it is, for a moment.
+        public static void Example(Controller owner)
+        {
+            if (shown == null)
+            {
+                AssistantWindow w = shown = new AssistantWindow(owner, true);
+                w.Closed += delegate { shown = null; };
+                w.Show();
+            }
+            else shown.Restyle();
+            shown.away.Restart();
+        }
+
+        public AssistantWindow(Controller owner, bool example = false)
         {
             this.owner = owner;
+            this.example = example;
             widget.Check();
             past = owner.Chat.Busy ? -1 : owner.Chat.Question;
-            Title = "NeatWindows assistant";
+            Title = example ? "NeatWindows assistant example" : "NeatWindows assistant";
+            ShowActivated = !example;
             Icon = AppIcon.Window();
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -431,25 +462,24 @@ namespace NeatWindows
             UseLayoutRounding = true;
             FontFamily = new FontFamily("Segoe UI");
             FontSize = 13;
-            // Where the search opens: on the monitor with the mouse, a bit above the middle.
-            double scale = Glass.Scale();
-            System.Drawing.Rectangle work = FreeScreen.For(Forms.Screen.FromPoint(Forms.Cursor.Position)).WorkingArea;
-            room = new Rect(work.Left / scale, work.Top / scale, work.Width / scale, work.Height / scale);
-            Width = Math.Min(Wide + 2 * Edge, room.Width);
-            Left = room.Left + (room.Width - Width) / 2;
-            Top = room.Top + room.Height * 0.2;
-            MaxHeight = room.Bottom - Top;
+            room = Taskbar.Room(FreeScreen.For(Forms.Screen.FromPoint(Forms.Cursor.Position)));
             SizeToContent = SizeToContent.Height;
             Restyle();
+            SizeChanged += delegate { if (small) Place(); };
             SourceInitialized += delegate
             {
                 HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(Edges);
+                if (example)
+                {
+                    IntPtr h = new WindowInteropHelper(this).Handle;
+                    Native.SetWindowLong(h, -20, Native.GetWindowLong(h, -20) | 0x080000A0 /* WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT */);
+                }
                 Dress();
             };
             Loaded += delegate
             {
                 Appear();
-                Native.TakeKeyboard(this, View.Box);
+                if (!example) Native.TakeKeyboard(this, View.Box);
                 age.Start();
                 away.Start();
                 look.Start();
@@ -474,10 +504,11 @@ namespace NeatWindows
             Closing += delegate
             {
                 closing = true;
+                if (example) return;
                 if (small) DesktopLayer.GiveBack(this, before);
                 else if (WindowState == WindowState.Normal) last = new Size(ActualWidth, ActualHeight);
             };
-            Closed += delegate { tick.Stop(); look.Stop(); View.Close(); if (owner.Voice.Talking && !owner.Talk.On) owner.Voice.Hush(); };
+            Closed += delegate { tick.Stop(); look.Stop(); View.Close(); if (!example && owner.Voice.Talking && !owner.Talk.On) owner.Voice.Hush(); };
         }
 
         static bool OnBox(object source)
@@ -488,9 +519,20 @@ namespace NeatWindows
             return at == null;
         }
 
+        // The box stays where it is while the answer grows: down from it, or up at the bottom of the screen.
+        void Place()
+        {
+            string place = Popup.place;
+            Left = place.EndsWith("left") ? room.Left + Free - Edge : place.EndsWith("right") ? room.Right - Free + Edge - Width : room.Left + (room.Width - Width) / 2;
+            double top = place.StartsWith("top") ? room.Top + Free - Edge : room.Top + room.Height * (place == "center" ? 0.42 : 0.2);
+            Top = Upward ? room.Bottom - Free + Edge - ActualHeight : top;
+            MaxHeight = Upward ? room.Height : room.Bottom + Edge - top;
+        }
+
         void LookIfLeft()
         {
             if (!small || closing) return;
+            if (example) { if (away.Elapsed.TotalSeconds > 4) Close(); return; }
             // In its first moment the window that was in front may take the keyboard back. That is not the user leaving.
             if (age.ElapsedMilliseconds < Settling) { Native.TakeKeyboard(this, View.Box); return; }
             if (InFront || IsMouseOver || View.Active || GetForegroundWindow() == IntPtr.Zero) { away.Restart(); return; }
@@ -503,7 +545,7 @@ namespace NeatWindows
             if (!small || closing) return;
             small = false;
             look.Stop();
-            double middle = Left + ActualWidth / 2, top = Top + Edge - WholeEdge;
+            double middle = Left + ActualWidth / 2, top = Upward ? Top + ActualHeight - Edge + WholeEdge - Math.Min(last.Height, room.Height) : Top + Edge - WholeEdge;
             SizeToContent = SizeToContent.Manual;
             MaxHeight = double.PositiveInfinity;
             Width = Math.Min(last.Width, room.Width);
@@ -517,7 +559,8 @@ namespace NeatWindows
             ShowInTaskbar = true;
             Restyle();
             Appear();
-            Native.TakeKeyboard(this, View.Box);
+            // The new box can only have the keyboard once it is there.
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => { if (!closing) Native.TakeKeyboard(this, View.Box); }));
         }
 
         void Appear()
@@ -541,30 +584,25 @@ namespace NeatWindows
             if (closing) return;
             bool typing = View != null && View.Box.IsKeyboardFocused;
             if (View != null) View.Close();
-            View = new AssistantView { Compact = small, Past = past, Leave = Close };
+            View = new AssistantView { Compact = small, Upward = small && Upward, Example = example, Past = past, Leave = Close };
             View.Start(widget, new WidgetContext(widget) { Owner = owner });
             panes.Clear();
             FrameworkElement inside = View.Build();
             Grid pane = Pane(small ? inside : new Border { Padding = new Thickness(16, 10, 12, 12), Child = inside });
+            pane.Margin = new Thickness(small ? Edge : WholeEdge);
+            Content = pane;
             if (small)
             {
-                var both = new StackPanel { Margin = new Thickness(Edge) };
-                both.Children.Add(pane);
-                both.Children.Add(View.Plate);
-                panes.Add(View.Plate);
-                Content = both;
-            }
-            else
-            {
-                pane.Margin = new Thickness(WholeEdge);
-                Content = pane;
+                Width = Math.Min(Popup.width + 2 * Edge, room.Width);
+                Place();
             }
             var menu = new ContextMenu();
             var body = (FrameworkElement)Content;
             body.ContextMenu = menu;
             body.ContextMenuOpening += (s, e) => FillMenu(menu);
             if (IsLoaded) Dress();
-            if (typing) View.Box.Focus();
+            // The new box can only have the keyboard once it is there.
+            if (typing) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => { if (!closing) View.Box.Focus(); }));
         }
 
         // The rounded background, with what is on it.

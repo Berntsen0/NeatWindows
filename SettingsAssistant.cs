@@ -102,7 +102,8 @@ namespace NeatWindows
             Row(card, "Chat window", "A small box to ask in. Click it for the whole chat. Also in the menu of the icon by the clock.", Button("Open the assistant", "Open", () => owner.OpenAssistant()));
             Row(card, "Background", "Behind the small box and the whole chat. Clear and blurred show what is behind them.",
                 Choice("Chat background", new[] { "Solid", "Clear", "Blurred" }, Array.IndexOf(AssistantOptions.Windows, o().window),
-                    i => { o().window = AssistantOptions.Windows[i]; owner.RestyleAssistant(); owner.SaveSoon(); }));
+                    i => { o().window = AssistantOptions.Windows[i]; owner.RestyleAssistant(); owner.SaveSoon(); AssistantWindow.Example(owner); }));
+            PopupRows(card);
             Button add = Button("Add assistant widget", "Add widget", null);
             add.Click += delegate
             {
@@ -370,6 +371,27 @@ namespace NeatWindows
         }
 
         // ---- The small text
+
+        // The small box that the chat opens as.
+        void PopupRows(StackPanel card)
+        {
+            Func<PopupOptions> p = () => owner.Config.assistant.popup;
+            Action changed = () => { owner.RestyleAssistant(); owner.SaveSoon(); AssistantWindow.Example(owner); };
+            Button place = Button("Place of the small box", Capital(p().place), null);
+            place.MinWidth = 130;
+            place.Click += delegate
+            {
+                ShowMenu(place, PopupOptions.Places.Select(x => Capital(x)), Capital(p().place), name =>
+                {
+                    p().place = name.ToLowerInvariant();
+                    place.Content = name;
+                    changed();
+                });
+            };
+            Row(card, "Place of the small box", "On the monitor with the mouse. Each change here shows it for a moment.", place);
+            Row(card, "Width of the small box", "", Slider("Width of the small box", 320, 1000, 20, p().width, v => v.ToString("0"), v => { p().width = (int)Math.Round(v); changed(); }));
+            Row(card, "Text size of the small box", "The box grows with it.", Slider("Text size of the small box", 10, 28, 1, p().font, v => v.ToString("0"), v => { p().font = Math.Round(v); changed(); }));
+        }
 
         void CaptionRows(StackPanel card)
         {

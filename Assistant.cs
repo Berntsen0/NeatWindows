@@ -39,6 +39,7 @@ namespace NeatWindows
         public int voiceVolume { get; set; }                       // percent
         public bool glow { get; set; }                             // around the screen while it listens or talks
         public CaptionOptions captions { get; set; }               // the small text while talking without the chat
+        public PopupOptions popup { get; set; }                    // the small box that the chat opens as
         public string window { get; set; }                         // what is behind the chat: one of Windows
 
         public static readonly string[] Windows = { "solid", "clear", "blur" };
@@ -73,6 +74,7 @@ namespace NeatWindows
             voiceSpeed = voiceSpeed <= 0 ? 1 : Math.Max(0.7, Math.Min(1.6, voiceSpeed));
             voiceVolume = Math.Max(0, Math.Min(100, voiceVolume));
             captions = (captions ?? new CaptionOptions()).Check();
+            popup = (popup ?? new PopupOptions()).Check();
             window = Look.OneOf(Windows, window);
             return this;
         }
@@ -111,6 +113,24 @@ namespace NeatWindows
             opacity = Math.Max(0, Math.Min(100, opacity));
             messages = messages <= 0 ? 2 : Math.Min(8, messages);
             stay = stay <= 0 ? 8 : Math.Min(60, stay);
+            return this;
+        }
+    }
+
+    // The small box to ask in, with the answer.
+    public class PopupOptions
+    {
+        public static readonly string[] Places = new[] { "upper middle", "center" }.Concat(CaptionOptions.Places).ToArray();
+
+        public string place { get; set; }          // one of Places
+        public int width { get; set; }
+        public double font { get; set; }           // of the answer; the box itself has it larger
+
+        public PopupOptions Check()
+        {
+            place = Look.OneOf(Places, place);
+            width = width <= 0 ? 560 : Math.Max(320, Math.Min(1000, width));
+            font = font <= 0 ? 13 : Math.Max(10, Math.Min(28, font));
             return this;
         }
     }
