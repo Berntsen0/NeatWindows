@@ -49,6 +49,7 @@ New widgets are always shown. Change it in the widget's right-click menu under *
 | Media controls | Previous, play or pause, next, volume | Volume slider |
 | Spotify | The song Spotify plays, its cover, previous, play or pause, next. Click the bar to jump, the cover to open Spotify | Small or large cover, progress bar |
 | Discord | Unread messages and calls, only from the people you name. Click one to open Discord and take it off the widget | Application ID, people, message text |
+| AI assistant | A chat with your own AI, the same one as in its window. See [below](#ai-assistant) | Text size |
 | Script | Runs a script of yours and shows what it writes | Script, title, how often, text size, even-width letters |
 | Text file | Shows a text file and follows its changes | File, start or end, lines, text size, even-width letters |
 
@@ -58,7 +59,7 @@ The world clock knows: Amsterdam, Anchorage, Athens, Auckland, Bangkok, Beijing,
 
 ## Presets
 
-Digital clock, Big clock, Analog clock, World clocks, Today, Month calendar, Week calendar, New Year countdown, Five minute timer, Work timer, Stopwatch, Greeting, Weather now, Weather forecast, Performance, Whole computer, Network speed, Sticky note, Plain note, To-do list, Shopping list, Quick launch, Icon dock, Photo frame, Media controls, Spotify, Spotify cover, Discord, Script output, Log viewer, Text on the desktop.
+Digital clock, Big clock, Analog clock, World clocks, Today, Month calendar, Week calendar, New Year countdown, Five minute timer, Work timer, Stopwatch, Greeting, Weather now, Weather forecast, Performance, Whole computer, Network speed, Sticky note, Plain note, To-do list, Shopping list, Quick launch, Icon dock, Photo frame, Media controls, Spotify, Spotify cover, Discord, AI assistant, Script output, Log viewer, Text on the desktop.
 
 **Your own presets:** set up a widget the way you like, then choose **Save as preset** in its settings. It appears under **Add widgets, Your presets**. What is written in a note or to-do list is not part of a preset. The apps of a launcher are.
 
@@ -77,9 +78,23 @@ Get-Process | Sort-Object CPU -Descending | Select-Object -First 5 Name, CPU | F
 
 For something that another program already writes to a file, such as a log, use the **Text file** widget.
 
+## AI assistant
+
+A chat with an AI of your own. Connect it once in **Settings > AI assistant**:
+
+1. Choose the AI. **Claude Code, Codex, Gemini CLI** and **Antigravity CLI** are programs that use your own account with them: install one, then click **Sign in**. The **APIs** need a key from their website, which can cost money for each question. **Ollama** runs on your own PC. **Another API** is for any address that works like OpenAI's.
+2. Choose the **chat model**, or leave it empty for the usual one.
+3. Click **Test**.
+
+Then open it as a widget, with a hotkey, from the menu of the icon by the clock, or with **Open** on that page. The widget and the window show the same conversation, which lasts until **New chat** or until NeatWindows exits. Enter sends, Shift+Enter starts a new line. Closing the window does not stop the AI; the stop button does, together with the commands it had started.
+
+**Full access** is off at first. The AI can then read files and look things up, but not change anything. With it on, it can run commands, download, install, update and repair things with your rights. It is told to ask before it deletes something, but an AI can make mistakes, and a web page or file that it reads can try to mislead it. Keep a backup of what matters.
+
+**The hotkey** opens the chat, or opens it and listens. What you say is written in the box and waits for Enter, unless **Send what I say** is on. Windows does the listening: turn on online speech recognition in its privacy settings for the best result. Which languages work depends on the speech languages installed in Windows. If you asked by voice, the answer is also read aloud, in the language you spoke. While it listens, a glow lies around the screen, and a violet one while it talks. Both can be turned off.
+
 ## What leaves your PC
 
-The weather widget and the quick panel send the city name to open-meteo.com, every 15 minutes at most, or every 2 minutes after a failure. The Discord widget uses the internet to sign in, and a script of yours may use it too. What NeatWindows itself uses it for is in the [README](README.md#what-it-does-to-your-pc).
+The weather widget and the quick panel send the city name to open-meteo.com, every 15 minutes at most, or every 2 minutes after a failure. The Discord widget uses the internet to sign in, and a script of yours may use it too. The AI assistant sends what you ask, and what it reads to answer, to the AI you chose. What NeatWindows itself uses it for is in the [README](README.md#what-it-does-to-your-pc).
 
 The Spotify widget asks Windows what Spotify is playing. It needs no sign-in and sends nothing. It reads the Spotify app, not Spotify in a web browser, and needs Windows 10 version 1809 or later.
 
@@ -107,7 +122,7 @@ Each entry of `widgets` has:
 | Name | Meaning | Default |
 | --- | --- | --- |
 | `id` | Any text, different for each widget | made for you |
-| `kind` | `clock`, `worldclock`, `date`, `calendar`, `countdown`, `timer`, `greeting`, `weather`, `system`, `note`, `todo`, `launcher`, `photos`, `media`, `spotify`, `discord`, `script` or `textfile` | |
+| `kind` | `clock`, `worldclock`, `date`, `calendar`, `countdown`, `timer`, `greeting`, `weather`, `system`, `note`, `todo`, `launcher`, `photos`, `media`, `spotify`, `discord`, `assistant`, `script` or `textfile` | |
 | `x`, `y` | Place on the desktop | |
 | `width`, `height` | Of a widget you resized, else 0 | 0 |
 | `show` | `always` or `folders` | `always` |

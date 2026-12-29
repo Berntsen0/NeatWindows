@@ -61,6 +61,7 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 | Search, `FileIndex.cs` | `search start` |
 | Widgets | `widgets:cases` and the part that fits: `show`, `content`, `follow`, `bad`, `gallery`, `sets` |
 | Taskbar, `win11\` | `taskbar -vm` |
+| `Assistant*.cs`, `Speech.cs`, `Voice.cs`, `SettingsAssistant.cs` | `assistant`, here and with `-vm`: only the VM listens and talks. Parts: `page`, `chat`, `programs`, `api`, `keys`, `widget`, `voice` |
 | `Notifications.cs`, `AgentSignals.cs` | `dots`. `-vm` also tests the dot of Claude Code |
 | `WindowsNotes.cs` | `banners dots -vm` |
 | `QuickPanel.cs`, `KeyboardLock.cs` | `panel panel:lock -vm` |

@@ -199,8 +199,8 @@ namespace NeatWindows
                 int end = Array.LastIndexOf(bytes, (byte)'\n', got - 1) + 1;
                 if (end == 0) { if (got >= 8 * 1024 * 1024) log.Read += got; return; }
                 log.Read += end;
-                if (log.Ignore) return;
                 string session = Path.GetFileNameWithoutExtension(path);
+                if (log.Ignore || ProgramTalker.IsOurs(session)) return;   // its answers show in our own assistant
                 foreach (string line in Encoding.UTF8.GetString(bytes, 0, end).Split('\n'))
                 {
                     // Cheap test first: most lines are long and of no interest.

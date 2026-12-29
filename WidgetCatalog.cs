@@ -280,6 +280,14 @@ namespace NeatWindows
             },
             new WidgetKind
             {
+                Id = "assistant", Keywords = "ai chat claude codex gemini gpt chatbox", Category = "Apps and messages", Name = "AI assistant", Glyph = '\uE8F2',
+                Explain = "A chat with your own AI. Connect it on the AI assistant page.", Size = new Size(340, 380), MinSize = new Size(240, 200),
+                Resizable = true,
+                NewView = () => new AssistantView(),
+                Settings = new[] { WidgetSetting.Number("font", "Text size", "", 13, 10, 28, 1, " pt") }
+            },
+            new WidgetKind
+            {
                 Id = "script", Keywords = "powershell", Category = "Other", Name = "Script", Glyph = '\uE756', Explain = "What a script of yours writes out.", Size = new Size(300, 200),
                 Resizable = true,
                 NewView = () => new ScriptView(),
@@ -343,6 +351,7 @@ namespace NeatWindows
             new Preset { Name = "Spotify", Kind = "spotify", Explain = "What is playing, with buttons." },
             new Preset { Name = "Spotify cover", Kind = "spotify", Explain = "With a large album cover.", Options = new[] { "layout", "large" } },
             new Preset { Name = "Discord", Kind = "discord", Explain = "Unread messages and calls from chosen people." },
+            new Preset { Name = "AI assistant", Kind = "assistant", Explain = "Ask your own AI, or let it do things on the PC." },
             new Preset { Name = "Script output", Kind = "script", Explain = "Anything a script of yours can write." },
             new Preset { Name = "Log viewer", Kind = "textfile", Explain = "The end of a file, in even-width letters.", Width = 420, Height = 220, Options = new[] { "part", "end", "mono", "True" } },
             new Preset { Name = "Text on the desktop", Kind = "textfile", Explain = "A file's words, without a box.", Back = "none" }

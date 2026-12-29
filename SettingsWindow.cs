@@ -21,8 +21,8 @@ namespace NeatWindows
 {
     partial class SettingsWindow : Window
     {
-        const int GeneralPage = 0, AppearancePage = 1, FoldersPage = 2, WidgetsPage = 3, NotificationsPage = 4, AboutPage = 5;
-        static readonly string[] Pages = { "General", "Appearance", "Folders", "Widgets", "Notifications", "About" };
+        const int GeneralPage = 0, AppearancePage = 1, FoldersPage = 2, WidgetsPage = 3, NotificationsPage = 4, AssistantPage = 5, AboutPage = 6;
+        static readonly string[] Pages = { "General", "Appearance", "Folders", "Widgets", "Notifications", "AI assistant", "About" };
 
         readonly Controller owner;
         readonly Grid root = new Grid();
@@ -30,9 +30,12 @@ namespace NeatWindows
         readonly ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         readonly DispatcherTimer watch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         int page;
+        int built;               // goes up each time a page is made
         bool quiet;              // set while the code itself changes a control
 
-        // Hotkey recorder.
+        // Hotkey recorder. A page has one at most.
+        Func<List<string>> keysNow;
+        Action<List<string>> keysChosen;
         Button recorder;
         TextBlock hotkeyNote;
         bool recording;
@@ -123,6 +126,8 @@ namespace NeatWindows
             scroll.ScrollToTop();
         }
 
+        public void ShowAssistant() { nav.SelectedIndex = AssistantPage; }
+
         public void ShowAbout() { nav.SelectedIndex = AboutPage; }
 
         // Reads everything again: the settings file was edited, or a folder was changed elsewhere.
@@ -137,6 +142,7 @@ namespace NeatWindows
         void Build()
         {
             StopRecording();
+            built++;
             recorder = null;
             nameBox = null;
             folderList = null;
@@ -151,6 +157,7 @@ namespace NeatWindows
             else if (page == FoldersPage) Folders(body);
             else if (page == WidgetsPage) WidgetsList(body);
             else if (page == NotificationsPage) Notifications(body);
+            else if (page == AssistantPage) AssistantSettings(body);
             else About(body);
             scroll.Content = body;
             scroll.ScrollToVerticalOffset(offset);
@@ -162,24 +169,12 @@ namespace NeatWindows
         {
             StackPanel card = Section(body, "Showing the folders");
 
-            recorder = Button("Hotkey", "", null);
-            recorder.MinWidth = 160;
-            recorder.Click += delegate
+            HotkeyRow(card, "Hotkey", "Hold this at the desktop to show your folders.", () => owner.Config.hotkey, names =>
             {
-                if (recording) return;
-                recording = true;
-                pressed.Clear();
-                down.Clear();
-                recorder.Content = "Press the keys...";
-                Note("Hold the keys together, then let go. Esc cancels.", false);
-                recorder.Focus();
-            };
-            recorder.LostKeyboardFocus += delegate { StopRecording(); };
-            var hotkeyRow = (StackPanel)Row(card, "Hotkey", "Hold this at the desktop to show your folders.", recorder);
-            hotkeyNote = Faint("");
-            hotkeyNote.Margin = new Thickness(0, 6, 0, 0);
-            hotkeyRow.Children.Add(hotkeyNote);
-            ShowHotkey();
+                bool ok = owner.SetHotkey(names);
+                ShowHotkey();
+                if (!ok) Note("Those keys cannot be used. The hotkey was not changed.", true);
+            });
 
             Row(card, "Hold time", "How long to hold the hotkey before the folders show.",
                 Slider("Hold time", 0, 1000, 50, owner.Config.holdMs, v => v.ToString("0") + " ms",
@@ -379,13 +374,40 @@ namespace NeatWindows
             return row;
         }
 
+        void HotkeyRow(StackPanel card, string name, string explain, Func<List<string>> now, Action<List<string>> chosen)
+        {
+            keysNow = now;
+            keysChosen = chosen;
+            recorder = Button(name, "", null);
+            recorder.MinWidth = 160;
+            recorder.Click += delegate
+            {
+                if (recording) return;
+                recording = true;
+                owner.ApplyAssistant(false);   // else its keys do not come here
+                pressed.Clear();
+                down.Clear();
+                recorder.Content = "Press the keys...";
+                Note("Hold the keys together, then let go. Esc cancels.", false);
+                recorder.Focus();
+            };
+            recorder.LostKeyboardFocus += delegate { StopRecording(); };
+            var row = (StackPanel)Row(card, name, explain, recorder);
+            hotkeyNote = Faint("");
+            hotkeyNote.Margin = new Thickness(0, 6, 0, 0);
+            row.Children.Add(hotkeyNote);
+            ShowHotkey();
+        }
+
         void ShowHotkey()
         {
             if (recorder == null) return;
-            int[] codes = Config.KeyCodes(owner.Config.hotkey);
-            recorder.Content = codes == null ? string.Join(" + ", owner.Config.hotkey.ToArray())
+            List<string> names = keysNow();
+            int[] codes = Config.KeyCodes(names);
+            recorder.Content = names.Count == 0 ? "Choose keys" : codes == null ? string.Join(" + ", names.ToArray())
                 : string.Join(" + ", codes.Select(c => KeyName(c)).ToArray());
-            if (codes == null) Note("This hotkey is not usable, so Ctrl + Shift + Space is used.", true);
+            if (page == AssistantPage) Note(owner.AssistantKeysProblem ?? "", true);
+            else if (codes == null) Note("This hotkey is not usable, so Ctrl + Shift + Space is used.", true);
             else if (codes.Length == 1 && Risky(codes[0]))
                 Note("You may set off a single key like this by accident. Two or more keys are safer.", true);
             else Note("", false);
@@ -472,9 +494,8 @@ namespace NeatWindows
             recording = false;
             var names = Ordered().Select(k => k == 0x10 ? "ShiftKey" : k == 0x11 ? "ControlKey" : k == 0x12 ? "Menu"
                 : k == 0x5B ? "LWin" : ((Forms.Keys)k).ToString()).ToList();
-            bool ok = owner.SetHotkey(names);
-            ShowHotkey();
-            if (!ok) Note("Those keys cannot be used. The hotkey was not changed.", true);
+            owner.ApplyAssistant();
+            keysChosen(names);
         }
 
         // Ctrl, Alt, Shift, Win, then the rest in the order pressed.
@@ -487,6 +508,7 @@ namespace NeatWindows
         {
             if (!recording) return;
             recording = false;
+            owner.ApplyAssistant();
             ShowHotkey();
         }
 
@@ -1083,9 +1105,11 @@ namespace NeatWindows
             PaintTitleBar();
         }
 
-        void PaintTitleBar()
+        void PaintTitleBar() { PaintTitleBar(this); }
+
+        internal static void PaintTitleBar(Window window)
         {
-            IntPtr h = new WindowInteropHelper(this).Handle;
+            IntPtr h = new WindowInteropHelper(window).Handle;
             if (h == IntPtr.Zero) return;
             int dark = Theme.Dark ? 1 : 0;
             try

@@ -62,6 +62,8 @@ namespace NeatWindows
         public NotificationOptions notifications { get; set; }
         public string discordPeople { get; set; }    // everyone ever added to a list of Discord people, to choose from again
 
+        public AssistantOptions assistant { get; set; }
+
         // Each list of Discord people that is in use: of the widgets, and of the dots.
         IEnumerable<string> DiscordLists()
         {
@@ -88,6 +90,7 @@ namespace NeatWindows
             c.look = (c.look ?? new Look()).Check();
             c.taskbar = (c.taskbar ?? new TaskbarOptions()).Check();
             c.notifications = (c.notifications ?? new NotificationOptions()).Check();
+            c.assistant = (c.assistant ?? new AssistantOptions()).Check();
             c.folders.RemoveAll(f => f == null);
             if (c.widgets == null) c.widgets = new List<Widget>();
             c.widgets.RemoveAll(w => w == null);
@@ -180,6 +183,7 @@ namespace NeatWindows
             b.Append("  \"taskbar\": " + js.Serialize((taskbar ?? new TaskbarOptions()).Check()) + ",\r\n");
             b.Append("  \"notifications\": " + js.Serialize((notifications ?? new NotificationOptions()).Check()) + ",\r\n");
             b.Append("  \"discordPeople\": " + js.Serialize(discordPeople ?? "") + ",\r\n");
+            b.Append("  \"assistant\": " + js.Serialize((assistant ?? new AssistantOptions()).Check()) + ",\r\n");
             b.Append("  \"hidden\": " + js.Serialize(hidden) + ",\r\n");
             b.Append("  \"ids\": " + js.Serialize(ids ?? new Dictionary<string, string>()) + ",\r\n");
             b.Append("  \"widgets\": [\r\n");
@@ -343,6 +347,10 @@ namespace NeatWindows
         long panelClosed = -1000;
         StartMenu startMenu;
         SearchWindow search;
+        readonly Chat chat;
+        readonly Voice voice;
+        AssistantWindow assistant;
+        AssistantHotkey assistantKeys;
         readonly DeskTyping typing;
         long nextTaskbar;
         FolderView view;
@@ -363,6 +371,8 @@ namespace NeatWindows
         {
             this.configPath = configPath;
             Shortcuts.ConfigPath = configPath;
+            chat = new Chat(() => config.assistant);
+            voice = new Voice(chat, () => config.assistant);
             widgets = new WidgetHost(this);
             notifier = new Notifier(this, IsNormalConfig);
             CreateTray();
@@ -538,9 +548,11 @@ namespace NeatWindows
                 Shortcuts.WriteDesktopMenu();
             }
             ApplyTaskbar();
+            ApplyAssistant();
             notifier.Apply();
             // If the file was edited again since it was read, leave it: it is reloaded in a second.
             if (!File.Exists(configPath) || File.GetLastWriteTimeUtc(configPath) == configWritten) Save();
+            if (assistant != null) assistant.Restyle();
             if (settings != null) settings.Reload();
         }
 
@@ -619,6 +631,60 @@ namespace NeatWindows
             search.Ready += typing.Release;
             search.Closed += delegate { search = null; KeepAlive(); };
             search.Show();
+        }
+
+        // ---- The AI assistant
+
+        public Chat Chat { get { return chat; } }
+
+        public Voice Voice { get { return voice; } }
+
+        // What is wrong with its hotkey, or null.
+        public string AssistantKeysProblem { get; private set; }
+
+        // Call after changing its hotkey. Without on the keys are free, to choose them anew.
+        public void ApplyAssistant(bool on = true)
+        {
+            AssistantOptions o = config.assistant.Check();
+            bool wanted = on && o.hotkeyDoes != "off" && o.hotkey.Count > 0;
+            AssistantKeysProblem = null;
+            if (!wanted && assistantKeys == null) return;
+            if (assistantKeys == null) assistantKeys = new AssistantHotkey(AssistantPressed);
+            int[] codes = wanted ? Config.KeyCodes(o.hotkey) : null;
+            AssistantKeysProblem = wanted && codes == null ? "These keys cannot be used." : null;
+            AssistantKeysProblem = assistantKeys.Set(codes) ?? AssistantKeysProblem;
+        }
+
+        void AssistantPressed()
+        {
+            bool listen = config.assistant.hotkeyDoes == "listen";
+            if (listen)
+            {
+                OpenAssistant();
+                assistant.View.Listen();
+            }
+            else if (assistant != null && assistant.InFront) assistant.Close();
+            else OpenAssistant();
+        }
+
+        // Its window. It stays open beside other programs, and what the AI does goes on when it is closed.
+        public void OpenAssistant()
+        {
+            CloseDesktopMenu();
+            if (assistant == null)
+            {
+                assistant = new AssistantWindow(this);
+                assistant.Closed += delegate { assistant = null; KeepAlive(); };
+                assistant.Show();
+            }
+            if (assistant.WindowState == WindowState.Minimized) assistant.WindowState = WindowState.Normal;
+            Native.TakeKeyboard(assistant, assistant.View.Box);
+        }
+
+        public void OpenAssistantSettings()
+        {
+            OpenSettings(null);
+            settings.ShowAssistant();
         }
 
         // 0 unlocks.
@@ -708,6 +774,7 @@ namespace NeatWindows
             Theme.Use(config.look);
             foreach (Tile t in tiles) t.Restyle();
             widgets.Restyle();
+            if (assistant != null) assistant.Restyle();
             Spread();
             SaveSoon();
         }
@@ -781,6 +848,7 @@ namespace NeatWindows
             menu.MenuItems.Add(new Forms.MenuItem("Settings...", delegate { OpenSettings(null); }) { DefaultItem = true });
             menu.MenuItems.Add("Show folders", delegate { Reveal(); });
             menu.MenuItems.Add("Search...", delegate { OpenSearch(""); });
+            menu.MenuItems.Add("AI assistant", delegate { OpenAssistant(); });
             menu.MenuItems.Add("New folder", delegate { NewFolder(); });
             menu.MenuItems.Add("Add widget...", delegate { OpenWidgetSettings(null); });
             menu.MenuItems.Add("Open config file", delegate { Process.Start("notepad.exe", "\"" + configPath + "\""); });
@@ -811,6 +879,9 @@ namespace NeatWindows
             hotkey.Dispose();
             mouse.Dispose();
             typing.Dispose();
+            voice.Close();
+            chat.Close();
+            if (assistantKeys != null) assistantKeys.Dispose();
             updater.Stop();
             if (saveTimer.IsEnabled) Save();
             widgets.Dispose();
@@ -1089,6 +1160,7 @@ namespace NeatWindows
             }
             menu.Items.Add(Entry("\uE710", "Add widget...", () => OpenWidgetSettings(null)));
             menu.Items.Add(Entry("\uE721", "Search...", () => OpenSearch("")));
+            if (config.assistant.provider.Length > 0) menu.Items.Add(Entry("\uE8F2", "AI assistant", OpenAssistant));
             menu.Items.Add(new Separator());
             MenuItem show = Ui.Item("Show desktop icons", DesktopView.ToggleIcons);
             show.IsChecked = icons;
@@ -1213,6 +1285,7 @@ namespace NeatWindows
             if (message.Length == 1 && message[0] == "--settings") { OpenSettings(null); return; }
             if (message.Length == 1 && message[0] == "--updated") { Tell("NeatWindows is updated to version " + Updater.Running + "."); return; }
             if (message.Length == 1 && message[0] == "--panel") { OpenPanel(); return; }
+            if (message.Length == 1 && message[0] == "--assistant") { OpenAssistant(); return; }
             if (message.Length > 0 && message[0] == "--search") { OpenSearch(string.Join(" ", message.Skip(1).ToArray())); return; }
             if (message.Length == 1 && message[0] == "--examples") { notifier.Examples(); return; }
             if (view == null && !dialogOpen) ReloadIfEdited();

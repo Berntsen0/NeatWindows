@@ -27,6 +27,7 @@ $tests = [ordered]@{
     'use'         = 50, $false, 'folders with the mouse and keyboard: open, search, sort, resize, rename, delete, launch'
     'layer'       = 45, $false, 'folders stay beneath apps, the hotkey only works at the desktop. layer:menu is the right-click menu of files'
     'search'      = 60, $false, 'searching all folders and apps from the desktop, and with ! all files'
+    'assistant'   = 90, $false, 'the AI assistant with pretend AIs: chat, settings page, hotkey, stopping, full access'
     'settings'    = 30, $false, 'the settings window, and going back to earlier settings'
     'end-to-end'  = 30, $false, 'dragging real desktop icons into a closed and an opened folder'
     'grid'        = 45, $false, 'the grid, selecting by dragging, the desktop menu'
