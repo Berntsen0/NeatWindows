@@ -64,7 +64,7 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 | `Notifications.cs`, `AgentSignals.cs` | `dots`. `-vm` also tests the dot of Claude Code |
 | `WindowsNotes.cs` | `banners dots -vm` |
 | `QuickPanel.cs`, `KeyboardLock.cs` | `panel panel:lock -vm` |
-| The icon by the clock and its menu | `panel:icon` |
+| `PanelIcon`, the icons by the clock and their menu | `panel:icon` here and with `-vm`: Windows 10 and 11 differ |
 | `Updates.cs`, `Install.cs`, `setup\` | `updates`, prepared as its first lines say |
 | `Rights.cs`, icons for all users | `rights ask -vm` |
 
