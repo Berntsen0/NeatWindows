@@ -58,7 +58,7 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 | `Network.cs`, `Icons.cs`, starting files | `network use` |
 | Settings window, looks | `settings` |
 | Start menu | `start` |
-| Search | `search start` |
+| Search, `FileIndex.cs` | `search start` |
 | Widgets | `widgets:cases` and the part that fits: `show`, `content`, `follow`, `bad`, `gallery`, `sets` |
 | Taskbar, `win11\` | `taskbar -vm` |
 | `Notifications.cs`, `AgentSignals.cs` | `dots`. `-vm` also tests the dot of Claude Code |

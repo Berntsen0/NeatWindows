@@ -1,5 +1,5 @@
 # Searching all folders and apps, with the real keyboard and mouse: typing at the desktop, the menu entry, --search, and
-# from an opened folder. Its files are in %TEMP%\neatwindows-search, with one on the desktop to rename. Pictures go there too.
+# from an opened folder. Also "!", which searches all files of the PC. Its files are in %TEMP%\neatwindows-search, with one on the desktop to rename. Pictures go there too.
 $ErrorActionPreference = 'Stop'
 Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -25,6 +25,9 @@ public static class In {
   public static void Type(string text, int pause) { foreach (char c in text) {
     bool shift = char.IsUpper(c); if (shift) Key(0x10, false);
     int k = char.ToUpper(c); Key(k, false); Pause(pause / 2); Key(k, true); if (shift) Key(0x10, true); Pause(pause / 2); } }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScan(char c);
+  // Whether a sign needs Shift on this keyboard, and its key.
+  public static object[] Sign(char c) { int k = VkKeyScan(c); return new object[] { (k & 0x100) != 0, k & 0xFF }; }
   public static void To(int x, int y) { SetCursorPos(x, y); }
   public static void Click(int x, int y, bool right) { SetCursorPos(x, y); Pause(60); mouse_event(right ? 8u : 2u, 0, 0, 0, IntPtr.Zero); Pause(30); mouse_event(right ? 16u : 4u, 0, 0, 0, IntPtr.Zero); }
   // The search window, if it is there.
@@ -35,10 +38,10 @@ public static class In {
 [In]::SetProcessDPIAware() | Out-Null
 $exe = "$PSScriptRoot\NeatWindows-test.exe"
 $script:failed = 0
-# A block is tried until it holds, for at most 5 seconds. A value is taken as it is: for what must not happen.
-function Check($what, $ok) {
+# A block is tried until it holds, for at most 5 seconds or the time given. A value is taken as it is: for what must not happen.
+function Check($what, $ok, $ms = 5000) {
   if ($ok -is [scriptblock]) { $try = $ok; $t = [Diagnostics.Stopwatch]::StartNew()
-    do { try { $ok = & $try } catch { $ok = $false }; if (-not $ok) { Start-Sleep -Milliseconds 60 } } while (-not $ok -and $t.ElapsedMilliseconds -lt 5000) }
+    do { try { $ok = & $try } catch { $ok = $false }; if (-not $ok) { Start-Sleep -Milliseconds 60 } } while (-not $ok -and $t.ElapsedMilliseconds -lt $ms) }
   if (-not $ok) { $script:failed++; Shot "failed-$script:failed"; $what += "  [in front: $([Desk]::Front()); typed: '$(Typed)'; found: $((Found) -join ', ')]" }
   '{0}  {1}' -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
 
@@ -53,11 +56,31 @@ $wrong = foreach ($c in @(
   $is = $rank.Invoke($null, @($c[0], $c[1])); if ($is -ne $c[2]) { "'$($c[1])' in '$($c[0])' is $is, not $($c[2])" } }
 '{0}  names are ranked as they should{1}' -f $(if ($wrong) { $script:failed++; 'FAIL' } else { 'ok  ' }), $(if ($wrong) { ": $($wrong -join '; ')" })
 
+# ---- Reading and finding all files, in a small tree of its own. Needs no desktop.
+$tree = Join-Path $env:TEMP 'neatwindows-search-tree'
+if (Test-Path $tree) { cmd /c rmdir "$tree\loop" 2>$null; [IO.Directory]::Delete("\\?\$tree", $true) }
+foreach ($d in 'Zebra', 'AppData', "deep\$('a' * 120)\$('b' * 120)") { [IO.Directory]::CreateDirectory("\\?\$tree\$d") | Out-Null }   # the last is longer than 260
+foreach ($f in 'zebra.txt', 'my zebra.txt', 'xzebra.txt', 'hidden zebra.txt', "Z$([char]0xC9)BRA list.txt", 'AppData\zebra.log', 'big striped.txt', "deep\$('a' * 120)\$('b' * 120)\far zebra.txt") { [IO.File]::WriteAllText("\\?\$tree\$f", 'x') }
+(Get-Item "$tree\hidden zebra.txt").Attributes = 'Hidden'; cmd /c mklink /J "$tree\loop" "$tree" | Out-Null
+$index = $program.GetType('NeatWindows.FileIndex'); $driveType = $index.GetNestedType('Drive', $inside); $placeType = $index.GetNestedType('Place', $inside)
+$drive = [Activator]::CreateInstance($driveType, $true); $driveType.GetField('Root', $inside).SetValue($drive, "$tree\")
+$index.GetMethod('Read', $inside).Invoke($null, @($drive)) | Out-Null
+$places = [Activator]::CreateInstance([Collections.Generic.List``1].MakeGenericType($placeType.MakeArrayType())); $places.Add($driveType.GetField('All', $inside).GetValue($drive))
+function Look-Up($wanted) { $r = $index.GetMethod('Best', $inside).Invoke($null, @($places, $wanted, [Func[bool]]{ $false })); @($r | ForEach-Object { $_.GetType().GetField('Path', $inside).GetValue($_).Substring($tree.Length + 1) }) }
+$wrong = @(
+  $is = (Look-Up 'ZEBRA') -join ', '; $want = "Zebra, zebra.txt, Z$([char]0xC9)BRA list.txt, my zebra.txt, deep\$('a' * 120)\$('b' * 120)\far zebra.txt, hidden zebra.txt, AppData\zebra.log, xzebra.txt"
+  if ($is -ne $want) { "'ZEBRA' finds $is" }
+  $is = (Look-Up 'txt striped') -join ', '; if ($is -ne 'big striped.txt') { "'txt striped' finds $is" }
+  $is = (Look-Up 'loop') -join ', '; if ($is -ne 'loop') { "'loop' finds $is" }
+  if (@(Look-Up 'zqxzqx').Count -or @(Look-Up ' ').Count) { 'what is not there is found' })
+'{0}  all files are read once and found, the best first: hidden, with accents, in long paths{1}' -f $(if ($wrong) { $script:failed++; 'FAIL' } else { 'ok  ' }), $(if ($wrong) { ": $($wrong -join '; ')" })
+cmd /c rmdir "$tree\loop"; [IO.Directory]::Delete("\\?\$tree", $true)
+
 if (-not (Wait-Idle 6 50)) { 'SKIPPED: the PC is in use'; exit 2 }
 $work = Join-Path $env:TEMP 'neatwindows-search'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 $work = (New-Item -ItemType Directory $work).FullName; $cfg = "$work\config.json"
-$desk = [Environment]::GetFolderPath('Desktop')
+$desk = [Environment]::GetFolderPath('Desktop'); New-Item -ItemType Directory "$work\far" | Out-Null
 if (Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*') { throw 'leftover zz NW files on the desktop' }
 Set-Content "$work\Zebra notes.txt" 'x'; Set-Content "$work\Lonely quagga.txt" 'x'
 Set-Content "$work\Blue zebra.cmd" '@cd > "%~dp0ran.txt"'
@@ -155,6 +178,32 @@ try {
   if ([In]::SearchFront($app.Id)) { foreach ($n in 1..60) { [In]::Tap(8) }; [In]::Type('zqxzqx', 0) }
   Check 'what is not there is said' { (Found) -contains 'Nothing found' }
   Close-Search
+
+  # All files. The first time all drives are read, which can take a while.
+  Set-Content "$work\far\nwquokka one.cmd" '@cd > "%~dp0ran.txt"'; Set-Content "$work\far\nwquokka two.txt" 'x'
+  if (-not (Test-DesktopFront)) { [Desk]::Click($bx, $by) | Out-Null; Start-Sleep -Milliseconds 300 }
+  Reveal; Start-Sleep -Milliseconds 250; $shift, $one = [In]::Sign('!')
+  if ($shift) { [In]::Key(0x10, $false) }; [In]::Tap($one); if ($shift) { [In]::Key(0x10, $true) }
+  Check '! typed at the desktop opens the search too, and says what it is for' { (Typed) -ceq '!' -and "$(Found)" -like 'Type part of*' }
+  if ([In]::SearchFront($app.Id)) { [In]::Type('nwquokka', 0) }
+  $t.Restart(); Check 'after ! it finds files that are in no folder' { (Found) -contains 'nwquokka one.cmd' -and (Found) -contains 'nwquokka two.txt' } 90000
+  "      found after $($t.ElapsedMilliseconds) ms"
+  Check 'and it says when it has read everything' { (Found) -notcontains 'Searching...' } 90000
+  "      all read after $($t.ElapsedMilliseconds) ms; the program uses $([int]((Get-Process -Id $app.Id).PrivateMemorySize64 / 1MB)) MB"
+  Shot 'all-files'
+  if ([In]::SearchFront($app.Id)) { [In]::Type(' two', 0) }
+  Check 'more words find fewer' { "$(Found)" -eq 'nwquokka two.txt' }
+  if ([In]::SearchFront($app.Id)) { foreach ($n in 1..3) { [In]::Tap(8) }; [In]::Type('one', 0) }
+  Check '... and others' { "$(Found)" -eq 'nwquokka one.cmd' }
+  if ([In]::SearchFront($app.Id)) { [In]::Tap(13) }
+  Check 'Enter opens it, in its own folder' { (Get-Content "$work\far\ran.txt").Trim() -eq "$work\far" }
+  Check 'and the search closes' { -not (Open) }
+  $t.Restart(); while (-not (Test-DesktopFront) -and $t.ElapsedMilliseconds -lt 3000) { Start-Sleep -Milliseconds 100 }   # the console it opened
+  Start-Process $exe -ArgumentList "`"$cfg`" --search !zqxzqxzqx" -Wait
+  Check 'what is nowhere on the PC is said' { "$(Found)" -eq 'Nothing found' } 90000
+  if ([In]::SearchFront($app.Id)) { foreach ($n in 1..12) { [In]::Tap(8) }; [In]::Type('zebra', 0) }
+  Check 'without the ! it searches the folders again' { @(Found)[0] -eq 'Zebra notes.txt' -and (Found) -notcontains 'Searching...' }
+  Close-Search; Gone
 
   Start-Process $exe -ArgumentList "`"$cfg`" --search blue zeb" -Wait
   Check '--search opens it with the words given' { [In]::SearchFront($app.Id) -and (Typed) -eq 'blue zeb' -and @(Found)[0] -eq 'Blue zebra.cmd' }

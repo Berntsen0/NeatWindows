@@ -19,6 +19,8 @@ namespace NeatWindows
         public DateTime Added;
         public List<StartApp> Children;   // null for an app
         public Folder Folder;         // the folder on the desktop it is in, or null for an installed app
+        public string Place;          // only of a file found anywhere on the PC (FileIndex): the path it is in,
+        public string Kind;           // and its extension, or \ for a folder
 
         // The heading it is listed under, as in Windows: & for signs, # for digits.
         public string Letter

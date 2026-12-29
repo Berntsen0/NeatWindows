@@ -1,5 +1,6 @@
 // Finds files and apps by name: what is in the folders, and the installed apps. The small window for it opens from the
 // desktop menu, with --search, or by typing at the desktop while the folders show. Our Start menu uses the same list.
+// After a "!" the window finds almost any file on the PC instead (FileIndex).
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -80,7 +81,7 @@ namespace NeatWindows
 
         readonly Controller owner;
         readonly TextBox box = new TextBox();
-        readonly TextBlock prompt = new TextBlock { Text = "Search folders and apps", IsHitTestVisible = false };
+        readonly TextBlock prompt = new TextBlock { Text = "Search folders and apps, or ! for all files", IsHitTestVisible = false };
         readonly ListBox list = new ListBox();
         readonly ObservableCollection<StartRow> rows = new ObservableCollection<StartRow>();
         readonly List<StartApp> filed;
@@ -90,6 +91,11 @@ namespace NeatWindows
         readonly Border panel = new Border();
         ContextMenu menu;
         bool closing, ready;
+
+        // For a search of all files.
+        readonly DispatcherTimer again = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(400) };
+        volatile int asked;            // goes up with each change of the text, so that late answers are not used
+        string shown;                  // what the files in the list were found with
 
         // Once, when what is typed arrives in the text box.
         public event Action Ready;
@@ -135,10 +141,11 @@ namespace NeatWindows
             Action left = () => { if (age.ElapsedMilliseconds > Settling) Dismiss(false); };
             Deactivated += delegate { left(); };
             Native.WhenLeft(this, left);
-            Closing += delegate { closing = true; settle.Stop(); };
+            Closing += delegate { closing = true; settle.Stop(); again.Stop(); asked++; };
+            again.Tick += delegate { again.Stop(); AskFiles(); };
             PreviewKeyDown += Keys;
             // Apps installed since the last time, or all of them if this is the first.
-            StartApps.Refresh(() => Dispatcher.BeginInvoke(new Action(() => { if (!closing && list.SelectedIndex <= 0) Fill(); })));
+            StartApps.Refresh(() => Dispatcher.BeginInvoke(new Action(() => { if (!closing && !AllFiles && list.SelectedIndex <= 0) Fill(); })));
         }
 
         void Build()
@@ -229,6 +236,10 @@ namespace NeatWindows
         {
             string wanted = box.Text.Trim();
             prompt.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            asked++;
+            again.Stop();
+            if (AllFiles) { FillFiles(); return; }
+            shown = null;
             rows.Clear();
             if (wanted.Length > 0)
             {
@@ -237,8 +248,71 @@ namespace NeatWindows
                 list.SelectedIndex = rows[0].App == null ? -1 : 0;
                 list.ScrollIntoView(rows[0]);
             }
+            SetHeight();
+        }
+
+        void SetHeight()
+        {
             list.Height = Math.Min(Most, rows.Count) * Line;
             list.Margin = new Thickness(6, 0, 6, rows.Count == 0 ? 0 : 6);
+        }
+
+        // ---- All files: what is typed starts with "!" ----
+
+        bool AllFiles { get { return box.Text.TrimStart().StartsWith("!"); } }
+        string WantedFile { get { return box.Text.TrimStart().Substring(1).Trim(); } }
+
+        void FillFiles()
+        {
+            // What was found for the text before stays until there is something new. Else the list flickers with each key.
+            if (WantedFile.Length == 0 || shown == null)
+            {
+                shown = null;
+                rows.Clear();
+                rows.Add(new StartRow { Name = WantedFile.Length == 0 ? "Type part of the name of any file or folder" : "Searching..." });
+                SetHeight();
+            }
+            AskFiles();   // also without a name: then the drives are read meanwhile
+        }
+
+        void AskFiles()
+        {
+            int mine = asked;
+            string wanted = WantedFile;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                FileIndex.Result found = null;
+                // An error on this thread would end the program and leave its files hidden.
+                try { found = FileIndex.Find(wanted, () => mine != asked); }
+                catch (Exception) { }
+                if (found != null) Dispatcher.BeginInvoke(new Action(() => { if (mine == asked && !closing && wanted.Length > 0) ShowFiles(wanted, found); }));
+            });
+        }
+
+        void ShowFiles(string wanted, FileIndex.Result found)
+        {
+            bool first = shown != wanted;
+            List<StartApp> old = rows.Where(r => r.App != null).Select(r => r.App).ToList(), files = found.Files;
+            // While the drives are read more comes in. Nothing may then move that the user is about to open: it goes below.
+            if (!first && old.Count > 0 && (list.SelectedIndex > 0 || list.IsMouseOver || menu != null && menu.IsOpen))
+            {
+                var there = new HashSet<string>(old.Select(a => a.Path));
+                files = old.Concat(files.Where(a => !there.Contains(a.Path))).ToList();
+            }
+            shown = wanted;
+            int same = 0;
+            while (same < files.Count && same < old.Count && files[same].Path == old[same].Path) same++;
+            while (rows.Count > same) rows.RemoveAt(rows.Count - 1);
+            foreach (StartApp a in files.Skip(same)) rows.Add(new StartRow { Name = a.Name, App = a });
+            if (found.More) rows.Add(new StartRow { Name = "Searching..." });
+            else if (rows.Count == 0) rows.Add(new StartRow { Name = "Nothing found" });
+            if (first || list.SelectedIndex < 0)
+            {
+                list.SelectedIndex = rows[0].App == null ? -1 : 0;
+                list.ScrollIntoView(rows[0]);
+            }
+            SetHeight();
+            if (found.More) again.Start();
         }
 
         void Keys(object sender, KeyEventArgs e)
@@ -256,7 +330,8 @@ namespace NeatWindows
             else if (e.Key == Key.Enter)
             {
                 var row = list.SelectedItem as StartRow;
-                if (row != null) Open(row.App, false);
+                // Not while the list is still that of the text before: it would open something else.
+                if (row != null && (!AllFiles || shown == WantedFile)) Open(row.App, false);
             }
             else return;
             e.Handled = true;
@@ -276,7 +351,8 @@ namespace NeatWindows
         {
             menu = new ContextMenu();
             menu.Items.Add(Ui.Item("Open", () => Open(app, false)));
-            if (!app.Store) menu.Items.Add(Ui.Item("Run as administrator", () => Open(app, true)));
+            if (!app.Store && (app.Kind == null || app.Kind == ".exe" || app.Kind == ".bat" || app.Kind == ".cmd" || app.Kind == ".lnk"))
+                menu.Items.Add(Ui.Item("Run as administrator", () => Open(app, true)));
             if (app.Folder != null)
                 menu.Items.Add(Ui.Item("Open folder \"" + app.Folder.name.Replace("_", "__") + "\"", () => { Dismiss(true); owner.OpenFolder(app.Folder); }));
             if (!app.Store) menu.Items.Add(Ui.Item("Open file location", () => { Dismiss(true); StartMenu.ShowFile(app.Path); }));

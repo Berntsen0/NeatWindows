@@ -148,6 +148,39 @@ namespace NeatWindows
             return apps[pixels + id] = image ?? Placeholder(id, pixels);
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct KindInfo
+        {
+            public IntPtr Icon;
+            public int Index, Attributes;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string Type;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SHGetFileInfoW(string path, int attributes, ref KindInfo info, int size, int flags);
+
+        static readonly Dictionary<string, ImageSource> kinds = new Dictionary<string, ImageSource>();
+
+        // The icon of all files with this extension, or of folders for "\\". Looks at no file, so it never waits for a drive.
+        public static ImageSource OfKind(string kind)
+        {
+            ImageSource image;
+            if (kinds.TryGetValue(kind, out image)) return image;
+            var info = new KindInfo();
+            try
+            {
+                SHGetFileInfoW(kind == "\\" ? "folder" : "file" + kind, kind == "\\" ? 0x10 : 0x80, ref info, Marshal.SizeOf(info), 0x110 /* the icon, by name only */);
+                if (info.Icon != IntPtr.Zero)
+                {
+                    image = Imaging.CreateBitmapSourceFromHIcon(info.Icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    image.Freeze();
+                }
+            }
+            catch (Exception) { }
+            finally { if (info.Icon != IntPtr.Zero) DestroyIcon(info.Icon); }
+            return kinds[kind] = image ?? Placeholder("file" + kind, 32);
+        }
+
         // Name to show under an icon. Never throws.
         public static string NameOf(string path)
         {

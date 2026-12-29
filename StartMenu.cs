@@ -34,7 +34,8 @@ namespace NeatWindows
         public bool Heading { get { return App == null && !More; } }
         public Thickness Indent { get { return new Thickness(14 * Depth, 0, 0, 0); } }
         public Visibility IconShown { get { return App == null ? Visibility.Collapsed : Visibility.Visible; } }
-        public string Where { get { return App == null || App.Folder == null ? "" : App.Folder.name; } }
+        public string Where { get { return App == null ? "" : App.Place != null ? Shorten(App.Place) : App.Folder == null ? "" : App.Folder.name; } }
+        public double WhereWidth { get { return App != null && App.Place != null ? 250 : 130; } }
         public override string ToString() { return Name; }   // what a screen reader says
 
         public ImageSource Icon
@@ -42,6 +43,7 @@ namespace NeatWindows
             get
             {
                 if (App == null) return null;
+                if (App.Kind != null) return Icons.OfKind(App.Kind);
                 int pixels = (int)Math.Round(24 * Glass.Scale());
                 return App.Store ? Icons.OfApp(App.Path, pixels) : Icons.Get(App.Path, pixels);
             }
@@ -54,6 +56,14 @@ namespace NeatWindows
                 if (More) return Open ? "\uE70E" : "\uE70D";
                 return App == null || App.Children == null ? "" : Open ? "\uE70E" : "\uE70D";
             }
+        }
+
+        // The end of a path says more than its middle.
+        static string Shorten(string path)
+        {
+            const int Most = 38;
+            if (path.Length > 3) path = path.TrimEnd('\\');
+            return path.Length <= Most ? path : path.Substring(0, 3) + "\u2026" + path.Substring(path.Length - Most + 4);
         }
 
         internal void Flip(bool open)
@@ -550,7 +560,7 @@ namespace NeatWindows
              RenderOptions.BitmapScalingMode='HighQuality'/>
       <TextBlock DockPanel.Dock='Right' Text='{Binding Arrow}' FontFamily='Segoe MDL2 Assets' FontSize='10' Foreground='{faint}'
                  VerticalAlignment='Center' Margin='6,0,10,0'/>
-      <TextBlock DockPanel.Dock='Right' Text='{Binding Where}' FontSize='12' Foreground='{faint}' MaxWidth='130' VerticalAlignment='Center'
+      <TextBlock DockPanel.Dock='Right' Text='{Binding Where}' FontSize='12' Foreground='{faint}' MaxWidth='{Binding WhereWidth}' VerticalAlignment='Center'
                  TextTrimming='CharacterEllipsis' Margin='10,0,0,0'/>
       <TextBlock x:Name='name' Text='{Binding Name}' Foreground='{ink}' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
     </DockPanel>
