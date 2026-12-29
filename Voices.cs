@@ -1,4 +1,4 @@
-// The natural voices of the AI assistant: ten voices that speak 31 languages, made on this PC by the free Supertonic 3 with
+// The natural voices of the AI assistant: ten voices that speak 31 languages, but not Norwegian (see NorwegianVoices.cs), made on this PC by the free Supertonic 3 with
 // sherpa-onnx. Downloaded only when the user asks for it, and run in a second copy of this program: see Packs.cs.
 using System;
 using System.IO;
@@ -174,17 +174,7 @@ namespace NeatWindows
                 var m = (Made)Marshal.PtrToStructure(made, typeof(Made));
                 var samples = new float[m.Count];
                 Marshal.Copy(m.Samples, samples, 0, m.Count);
-                using (var memory = new MemoryStream())
-                using (var w = new BinaryWriter(memory))
-                {
-                    w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + m.Count * 2);
-                    w.Write(Encoding.ASCII.GetBytes("WAVEfmt ")); w.Write(16);
-                    w.Write((short)1); w.Write((short)1); w.Write(m.Rate); w.Write(m.Rate * 2); w.Write((short)2); w.Write((short)16);
-                    w.Write(Encoding.ASCII.GetBytes("data")); w.Write(m.Count * 2);
-                    foreach (float f in samples) w.Write((short)(Math.Max(-1f, Math.Min(1f, f)) * 32767));
-                    w.Flush();
-                    return memory.ToArray();
-                }
+                return Wave.Of(samples, m.Rate);
             }
             finally
             {

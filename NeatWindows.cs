@@ -1820,10 +1820,16 @@ namespace NeatWindows
                 VoiceEngine.Run();
                 return;
             }
-            // Run by SpeechEngine: only writes down what it is given as sound.
-            if (args.Length == 2 && args[0] == "--speech-engine")
+            // Run by SpeakerEngine: the same, on the graphics card.
+            if (args.Length == 1 && args[0] == "--speaker-engine")
             {
-                SpeechEngine.Run(args[1] == "gpu");
+                SpeakerEngine.Run();
+                return;
+            }
+            // Run by SpeechEngine: only writes down what it is given as sound.
+            if (args.Length == 3 && args[0] == "--speech-engine")
+            {
+                SpeechEngine.Run(args[1] == "gpu", args[2]);
                 return;
             }
             // Run as administrator by DesktopFiles.Ask.

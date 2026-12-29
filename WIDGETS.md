@@ -105,9 +105,25 @@ Then open it as a widget, with a hotkey, from the menu of the icon by the clock,
 
 **Voices.** Choose one of Windows, or download ten natural ones (154 MB, once). They are the free [Supertonic 3](https://github.com/supertone-inc/supertonic), run on your PC, and speak English, Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. For other languages a voice of Windows is used. They need about 350 MB of memory while you talk, and let go of it three minutes later.
 
+**Norwegian voices** are chosen apart, because the ten above do not speak it. Windows has one. There are two downloads with more:
+
+| Download | Voices | Needs |
+| --- | --- | --- |
+| **Norwegian voices** (1187 MB) | Four women and four men, by the free [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) | A graphics card with about 3 GB of free memory. The first word takes a few seconds, on an older card longer |
+| **Small Norwegian voices** (152 MB) | Two men, by the free [Piper](https://github.com/rhasspy/piper). Its part that knows how words sound, eSpeak NG, has the GPL licence | Nothing: they answer at once on any PC |
+
+If the graphics card has no room or is too slow, for example because of a game, a small voice reads the answer, or the one of Windows. The voices of Chatterbox are no real people: another program made them up from a description. They now and then say a word wrong, most often an English name.
+
 **Listening** is done by Windows at first: turn on online speech recognition in its privacy settings for the best result. Which languages work depends on the speech languages installed in Windows.
 
-**Speaking Norwegian** works without any of that. Under **What you say**, download **Norwegian** (603 MB, once). It is [Whisper as the National Library of Norway trained it](https://huggingface.co/NbAiLab/nb-whisper-medium), and it runs on your PC, so the sound is not sent anywhere. After you stop talking the words are there in less than a second with a good graphics card, and in a few seconds without one. The very first time can take half a minute. English is understood too, but written down in Norwegian. Names are written as they sound, which your AI is told. A video that plays in the room does no harm if it is clearly quieter than you. It needs about 1 GB of memory while you talk, and lets go of it three minutes later.
+**English and Norwegian** are understood much better without Windows. Under **What you say**, download the one that you speak:
+
+| Download | What it is |
+| --- | --- |
+| **English** (829 MB, or 765 MB if you have the other) | [Whisper](https://github.com/openai/whisper) large turbo by OpenAI, and a smaller one for PCs without a good graphics card |
+| **Norwegian** (604 MB, or 540 MB if you have the other) | [Whisper as the National Library of Norway trained it](https://huggingface.co/NbAiLab/nb-whisper-medium) |
+
+They run on your PC, so the sound is not sent anywhere. After you stop talking the words are there in less than a second with a good graphics card, and in a few seconds without one. The very first time can take half a minute. It listens for the language that you chose: with Norwegian chosen, English is written down in Norwegian. Names are written as they sound, which your AI is told. A video that plays in the room does no harm if it is clearly quieter than you. It needs about 1 GB of memory while you talk, and lets go of it three minutes later.
 
 In the chat, what you say is written in the box and waits for Enter, unless **Send what I say** is on.
 

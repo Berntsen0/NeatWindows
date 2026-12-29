@@ -1,6 +1,6 @@
 // Writes down what the user says, once: it stops by itself when they do. With the speech recognition of Windows that needs
 // the internet and knows many languages, and if that is off with the older one that works without. Or, if the user chose
-// that, in Norwegian with Whisper on this PC: see SpeechEngine.cs.
+// that, Norwegian or English with Whisper on this PC: see SpeechEngine.cs.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -70,10 +70,10 @@ namespace NeatWindows
         readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
         volatile bool cancelled;
         volatile string language = "";
-        readonly bool norwegian;
+        readonly string speech;
 
         // What is chosen in the settings: AssistantOptions.speech.
-        public Listener(string speech) { norwegian = speech == "norwegian"; }
+        public Listener(string speech) { this.speech = speech; }
 
         // That it listened for, such as en-US.
         public string Language { get { return language; } }
@@ -95,7 +95,7 @@ namespace NeatWindows
                 {
                     string pretend = Environment.GetEnvironmentVariable("NEATWINDOWS_TEST_SAYS");
                     if (pretend != null && System.IO.File.Exists(pretend)) text = Pretend(pretend);
-                    else if (norwegian) text = Norwegian();   // Windows would write down English words instead
+                    else if (SpeechPack.Of(speech) != null) text = Whisper();   // and not Windows if that fails: it could write down another language
                     else try { text = New(); }
                     catch (Exception) { if (!cancelled) text = Offline(); }
                 }
@@ -111,17 +111,20 @@ namespace NeatWindows
 
         void Tell(string text) { ui.BeginInvoke(new Action(() => { if (!cancelled && Heard != null) Heard(text); })); }
 
-        string Norwegian()
+        string Name { get { return speech == "english" ? "English" : "Norwegian"; } }
+
+        string Whisper()
         {
-            language = "nb-NO";
-            if (!SpeechPack.Files.Installed)
-                throw new Problem(SpeechPack.Files.Busy ? "The Norwegian speech recognition is still being downloaded (" + SpeechPack.Files.Percent + " %)." : "The Norwegian speech recognition is not downloaded. That is in the settings, under AI assistant, What you say.");
+            language = speech == "english" ? "en-US" : "nb-NO";
+            Pack files = SpeechPack.Of(speech);
+            if (!files.Installed)
+                throw new Problem(files.Busy ? "The " + Name + " speech recognition is still being downloaded (" + files.Percent + " %)." : "The " + Name + " speech recognition is not downloaded. That is in the settings, under AI assistant, What you say.");
             var said = new Utterance();
             // The microphone first: what is said while the engine starts is kept for it.
             using (var microphone = new Microphone())
             {
                 Open();
-                Engine(e => { e.Begin(); return true; });
+                Engine(e => { e.Begin(speech); return true; });
                 var quiet = System.Diagnostics.Stopwatch.StartNew();
                 for (int i = 0; i < Longest * SpeechEngine.Rate / SpeechEngine.Piece;)
                 {
@@ -144,10 +147,10 @@ namespace NeatWindows
             return Engine(e => e.Words(spoken));
         }
 
-        static T Engine<T>(Func<SpeechEngine, T> asked)
+        T Engine<T>(Func<SpeechEngine, T> asked)
         {
             try { return asked(SpeechEngine.Shared); }
-            catch (Exception ex) { throw new Problem("The Norwegian speech recognition stopped. Say it again, or remove and download it in the settings if that does not help. (" + ex.Message + ")"); }
+            catch (Exception ex) { throw new Problem("The " + Name + " speech recognition stopped. Say it again, or remove and download it in the settings if that does not help. (" + ex.Message + ")"); }
         }
 
         // For the tests, where nobody can speak: takes the first line of a file.

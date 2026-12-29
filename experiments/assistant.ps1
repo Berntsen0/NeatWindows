@@ -1,6 +1,6 @@
 # The AI assistant with pretend programs and a pretend server: its window, settings page, hotkey, answers, steps, errors,
 # stopping, going on with a conversation, and full access. No real AI is asked and nothing is sent to the internet.
-# -part runs only some of it: page (the settings), chat (Claude Code), programs (the others), api, keys, widget, voice, talk and norwegian (only in the VM; voice downloads the natural voices, 154 MB, and norwegian the speech recognition, 603 MB). They do not need each other.
+# -part runs only some of it: page (the settings), chat (Claude Code), programs (the others), api, keys, widget, voice, talk and norwegian (only in the VM; voice downloads the natural and the small Norwegian voices, 306 MB, and norwegian the speech recognition of Norwegian and English, 1.4 GB). They do not need each other.
 param([string]$part = 'all')
 $parts = 'page', 'chat', 'programs', 'api', 'keys', 'widget', 'voice', 'talk', 'norwegian'
 $wanted = if ($part -eq 'all') { $parts } else { @($part -split '[, ]+' | Where-Object { $_ }) }
@@ -385,7 +385,24 @@ try {
 
     $pack.GetType().GetMethod('Remove').Invoke($pack, @())
     Check 'the voices can be removed again' { -not (Test-Path "$env:LOCALAPPDATA\NeatWindows\voices") }
-    Check 'and what was typed is still there' { (Named 'Ask the assistant' (Window) Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -like 'before*' }
+
+    # The Norwegian ones. The large need a graphics card, which the VM has not: here only that a small one takes over.
+    $pack = (& $n NorwegianVoice).GetField('Small').GetValue($null); $t.Restart()
+    $pack.GetType().GetMethod('Download').Invoke($pack, @()); & $frames 280000 { -not (& $get 'Busy') } | Out-Null
+    Check "the small Norwegian voices are downloaded ($([int]$t.Elapsed.TotalSeconds) s) $(& $get 'Problem')" { & $get 'Installed' }
+    $piper = { @(Get-Process piper -ErrorAction Ignore).Count }; $o.voice = ''
+    foreach ($id in 'norwegian:small2', 'norwegian:F1') {
+      $o.norwegianVoice = $id; $chat.GetType().GetMethod('Send').Invoke($chat, @('Igjen', 'nb-NO')) | Out-Null
+      $talked = & $frames 20000 $on; $running = & $piper
+      Check "an answer to Norwegian is read by a small voice, with $id chosen (talks: $talked, programs: $running)" { $talked -and $running -eq 1 }
+      & $frames 20000 { -not (& $on) } | Out-Null
+    }
+    $say = (& $n Norwegian).GetMethod('Words').Invoke($null, @([string]'Klokka 14.30 er 45 % av 212 GB brukt, 3. mars.'))
+    Check "numbers are written out ($say)" { $say -match '^Klokka fjorten tretti er \S+ prosent av to hundre og tolv gigabyte brukt, tredje mars\.$' }
+    $voice.GetType().GetMethod('Close').Invoke($voice, @()); $pack.GetType().GetMethod('Remove').Invoke($pack, @())
+    Check 'they can be removed again, and their program has ended' { -not (Test-Path "$env:LOCALAPPDATA\NeatWindows\norwegian-small") -and (& $piper) -eq 0 }
+    $typed = (Named 'Ask the assistant' (Window) Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+    Check "and what was typed is still there ('$typed')" { $typed -like 'before*' }
   }
   }
   if ('talk' -in $wanted) {
@@ -478,7 +495,16 @@ try {
     Voice-Key; WaitFor { (Small) -match '^Writing' } 20000 | Out-Null; Remove-Item "$work\claude.said"; Voice-Key; Start-Sleep 6
     Check 'the keys also stop it while it writes' { -not (Told) -and -not (Window 'NeatWindows captions') }
 
-    Press 'Norwegian' (& $set)
+    # English shares the engine with it.
+    $state = { (& $set).FindFirst($all, (New-Object $P $A::AutomationIdProperty, 'english state')).Current.Name }
+    $t.Restart(); Press 'English' (& $set); WaitFor { (& $state) -notmatch '^Downloading' } 400000 | Out-Null; "      English after $([int]$t.Elapsed.TotalSeconds) s: $(& $state)"
+    Check 'the English speech recognition is downloaded and chosen' { (& $state) -eq 'Downloaded and in use.' -and (Config).assistant.speech -eq 'english' }
+    Shot 'english' 'NeatWindows settings'
+    Press 'Norwegian' (& $set); WaitFor { -not (Test-Path "$folder\norwegian.bin") } | Out-Null
+    Check 'without the Norwegian one, English stays complete' { -not (Test-Path "$folder\norwegian.bin") -and (& $state) -eq 'Downloaded and in use.' -and (Config).assistant.speech -eq 'english' }
+    Remove-Item "$work\claude.said" -ErrorAction Ignore; $t.Restart(); Voice-Key; Watch { (Told) -and -not (Window 'NeatWindows captions') } 90000
+    Check "the same is written down in English ($(Told), $([int]$t.Elapsed.TotalSeconds) s)" { (Told) -match '^What time is it\?$' }
+    Press 'English' (& $set)
     Check 'it can be removed again' { -not (Test-Path $folder) -and -not (Config).assistant.speech -and @(& $helpers).Count -eq 0 }
   }
   }

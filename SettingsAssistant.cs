@@ -203,36 +203,93 @@ namespace NeatWindows
                     if (NaturalVoice.All.Any(v => v.Id == o().voice)) o().voice = "";
                     owner.Voice.Release();
                 });
+            NorwegianRows(card);
             Row(card, "Speed", "", Slider("Voice speed", 70, 160, 5, o().voiceSpeed * 100, v => v.ToString("0") + " %", v => { o().voiceSpeed = v / 100; owner.SaveSoon(); }));
             Row(card, "Volume", "", Slider("Voice volume", 5, 100, 5, o().voiceVolume, v => v.ToString("0") + " %", v => { o().voiceVolume = (int)Math.Round(v); owner.SaveSoon(); }));
         }
 
-        void SpeechRows(StackPanel card)
+        // The natural voices do not speak it.
+        void NorwegianRows(StackPanel card)
         {
             Func<AssistantOptions> o = () => owner.Config.assistant;
-            Row(card, "Speech recognition", "Who writes down what you say. Norwegian also takes English, but writes it down in Norwegian.",
-                Choice("Speech recognition", new[] { "Windows", "Norwegian" }, o().speech == "norwegian" ? 1 : 0, i =>
+            Func<string> now = () => o().norwegianVoice.Length == 0 ? "Windows" : NorwegianVoice.Of(o().norwegianVoice).Name;
+            Button which = Button("Norwegian voice", now(), null);
+            which.MinWidth = 160;
+            which.Click += delegate
+            {
+                NorwegianVoice[] here = NorwegianVoice.All.Where(v => v.Pack.Installed).ToArray();
+                ShowMenu(which, here.Select(v => v.Name).Concat(new[] { "Windows" }), now(), name =>
                 {
-                    o().speech = i == 1 ? "norwegian" : "";
+                    o().norwegianVoice = name == "Windows" ? "" : here.First(v => v.Name == name).Id;
+                    which.Content = name;
                     owner.SaveSoon();
-                    if (i == 1 && SpeechPack.Files.Installed) SpeechEngine.Shared.Prepare();   // the first time takes longer
+                    owner.Voice.Try(true);
+                });
+            };
+            var both = new StackPanel { Orientation = Orientation.Horizontal };
+            both.Children.Add(which);
+            Button play = Button("Hear the Norwegian voice", "Listen", () => owner.Voice.Try(true));
+            play.Margin = new Thickness(8, 0, 0, 0);
+            both.Children.Add(play);
+            Row(card, "Norwegian voice", "Reads the answer when you spoke Norwegian. More to choose from after a download below.", both);
+            NorwegianPack(card, NorwegianVoice.Large, "Norwegian voices", "Four women and four men, made on this PC by the free Chatterbox. Needs a graphics card with about 3 GB free, and a few seconds before the first word.",
+                NorwegianVoice.AboutLarge);
+            NorwegianPack(card, NorwegianVoice.Small, "Small Norwegian voices", "Two men, made on this PC by the free Piper. At once and on any PC. Also used when the graphics card has no room for the others.", NorwegianVoice.AboutSmall);
+        }
+
+        void NorwegianPack(StackPanel card, Pack pack, string name, string explain, string about)
+        {
+            Func<AssistantOptions> o = () => owner.Config.assistant;
+            PackRow(card, pack, name, explain, Button("About the " + name, "About", () => Start(about)), () => "Downloaded. Choose one above.", () => "",
+                () =>
+                {
+                    // Who downloads them wants one of them.
+                    if (o().norwegianVoice.Length > 0) return;
+                    o().norwegianVoice = NorwegianVoice.All.First(v => v.Pack == pack).Id;
+                    if (IsLoaded) owner.Voice.Try(true);
+                },
+                () =>
+                {
+                    if (o().norwegianVoice.Length > 0 && NorwegianVoice.Of(o().norwegianVoice).Pack == pack) o().norwegianVoice = "";
+                    owner.Voice.Release();
+                });
+        }
+
+        void SpeechRows(StackPanel card)
+        {
+            string[] choices = { "", "english", "norwegian" };
+            Func<AssistantOptions> o = () => owner.Config.assistant;
+            Row(card, "Speech recognition", "Who writes down what you say. English and Norwegian understand far more than Windows, but only that language.",
+                Choice("Speech recognition", new[] { "Windows", "English", "Norwegian" }, Array.IndexOf(choices, o().speech), i =>
+                {
+                    o().speech = choices[i];
+                    owner.SaveSoon();
+                    if (i > 0 && SpeechPack.Of(choices[i]).Installed) SpeechEngine.Shared.Prepare(choices[i]);   // the first time takes longer
                     Build();
                 }));
             if (o().speech.Length == 0)
                 Row(card, "Languages of Windows", "Turn on online speech recognition there for the best result and more languages.",
                     Button("Speech settings", "Windows settings", () => Start("ms-settings:privacy-speech")));
-            PackRow(card, SpeechPack.Files, "Norwegian", "Whisper, as the National Library of Norway trained it. It runs on this PC, so nothing you say is sent to anyone but your AI, as text. Quickest with a graphics card.",
-                Button("About the Norwegian speech recognition", "About", () => Start(SpeechPack.About)),
-                () => o().speech.Length > 0 ? "Downloaded and in use." : "Downloaded. Choose it above.",
-                () => o().speech.Length > 0 ? "Not downloaded yet, so it cannot listen." : "",
+            SpeechPackRow(card, "english", "English", "Whisper large turbo, which OpenAI gave away. A smaller one is used without a good graphics card.", SpeechPack.AboutEnglish);
+            SpeechPackRow(card, "norwegian", "Norwegian", "Whisper, as the National Library of Norway trained it. Quickest with a graphics card.", SpeechPack.AboutNorwegian);
+        }
+
+        void SpeechPackRow(StackPanel card, string speech, string name, string explain, string about)
+        {
+            Func<AssistantOptions> o = () => owner.Config.assistant;
+            Func<bool> chosen = () => o().speech == speech;
+            PackRow(card, SpeechPack.Of(speech), name, explain + " It runs on this PC, so nothing you say is sent to anyone but your AI, as text.",
+                Button("About the " + name + " speech recognition", "About", () => Start(about)),
+                () => chosen() ? "Downloaded and in use." : "Downloaded. Choose it above.",
+                () => chosen() ? "Not downloaded yet, so it cannot listen." : "",
                 () =>
                 {
-                    o().speech = "norwegian";
-                    SpeechEngine.Shared.Prepare();
+                    o().speech = speech;
+                    SpeechEngine.Shared.Prepare(speech);
                 },
                 () =>
                 {
-                    o().speech = "";
+                    if (chosen()) o().speech = "";
                     SpeechEngine.Shared.Close();
                 });
         }

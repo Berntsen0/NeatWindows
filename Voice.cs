@@ -35,7 +35,7 @@ namespace NeatWindows
         {
             public readonly BlockingCollection<string> Words = new BlockingCollection<string>();
             public readonly BlockingCollection<byte[]> Sounds = new BlockingCollection<byte[]>(3);
-            public string Language, Choice;
+            public string Language, Choice, Norwegian;   // the voices: one for all languages, and one for this
             public double Speed, Volume;
             public int Question;          // whose answer it is
             public int Taken;             // characters of the answer that are in Words
@@ -49,6 +49,8 @@ namespace NeatWindows
         readonly HashSet<object> listeners = new HashSet<object>();
         readonly Glow glow = new Glow();
         readonly VoiceEngine engine = new VoiceEngine();
+        readonly SmallVoices small = new SmallVoices();
+        readonly SpeakerEngine speaker = new SpeakerEngine();
         Reading reading;
         int done;                      // the question whose answer is complete here, or was not wanted
         volatile bool hears;
@@ -86,7 +88,14 @@ namespace NeatWindows
         }
 
         // A question will be asked soon.
-        public void Prepare() { if (options().speakAnswers && Natural(options().voice) >= 0) engine.Prepare(); }
+        public void Prepare()
+        {
+            AssistantOptions o = options();
+            if (!o.speakAnswers) return;
+            NorwegianVoice own = o.speech == "norwegian" ? NorwegianVoice.Of(o.norwegianVoice) : null;
+            if (own != null) { if (own.Clip != null && NorwegianVoice.Large.Installed) speaker.Prepare(); else if (own.Clip == null) small.Prepare(own, o.voiceSpeed); }
+            else if (o.speech != "norwegian" && Natural(o.voice) >= 0) engine.Prepare();
+        }
 
         // Stops talking, and does not go on with this answer.
         public void Hush()
@@ -104,23 +113,26 @@ namespace NeatWindows
             listeners.Clear();
             hears = false;
             Show();
-            engine.Close();
+            CloseEngines();
         }
 
         // Before the files of the natural voices are removed.
         public void Release()
         {
             Hush();
-            engine.Close();
+            CloseEngines();
         }
 
-        // Lets the chosen voice be heard.
-        public void Try()
+        void CloseEngines() { engine.Close(); small.Close(); speaker.Close(); }
+
+        // Lets the chosen voice be heard, or the one for Norwegian.
+        public void Try(bool norwegian = false)
         {
             Hush();
-            Reading r = Begin("");
+            Reading r = Begin(norwegian ? "nb-NO" : "");
             r.Sample = true;
-            Take(r, "Hello! This is how I sound. The update is done, and your PC needs a restart at 14:30.", true);
+            Take(r, norwegian ? "Hei! Slik h\u00F8res jeg ut. Oppdateringen er ferdig, og PC-en m\u00E5 startes p\u00E5 nytt klokka 14.30."
+                : "Hello! This is how I sound. The update is done, and your PC needs a restart at 14:30.", true);
         }
 
         void Show()
@@ -156,7 +168,7 @@ namespace NeatWindows
         Reading Begin(string language)
         {
             AssistantOptions o = options();
-            var r = reading = new Reading { Question = chat.Question, Language = language, Choice = o.voice, Speed = o.voiceSpeed, Volume = o.voiceVolume / 100.0 };
+            var r = reading = new Reading { Question = chat.Question, Language = language, Choice = o.voice, Norwegian = o.norwegianVoice, Speed = o.voiceSpeed, Volume = o.voiceVolume / 100.0 };
             Work(r, "Voice maker", () =>
             {
                 foreach (string words in r.Words.GetConsumingEnumerable())
@@ -247,6 +259,19 @@ namespace NeatWindows
         byte[] Sound(string text, Reading r)
         {
             string language = r.Language.Length > 0 ? r.Language : "en";
+            NorwegianVoice own = Norwegian.Is(language) ? NorwegianVoice.Of(r.Norwegian) : null;
+            if (own != null)
+            {
+                string words = Norwegian.Words(text);
+                if (own.Clip != null && speaker.Fit && NorwegianVoice.Large.Installed)
+                    try { return speaker.Say(own, r.Speed, words); }
+                    catch (Exception) { if (r.Stopped) throw; }
+                // No graphics card that can do it, or it has no time for it now.
+                if (NorwegianVoice.Small.Installed)
+                    try { return small.Say(own.Clip == null ? own : NorwegianVoice.All.First(v => v.Clip == null), r.Speed, words); }
+                    catch (Exception) { if (r.Stopped) throw; }
+                return OfWindows(text, r);
+            }
             int natural = Natural(r.Choice);
             if (natural >= 0 && NaturalVoice.Speaks(language))
                 try { return engine.Say(natural, language.Split('-')[0].ToLowerInvariant(), r.Speed, text); }

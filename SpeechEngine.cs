@@ -1,12 +1,13 @@
-// Understands spoken Norwegian on this PC: Whisper as the National Library of Norway trained it, run by whisper.cpp on the
-// graphics card, or without one on the processor. Downloaded only when the user asks for it, and run in a second copy of
-// this program: see Packs.cs. It only gets sound here; Microphone.cs records it and Speech.cs knows when someone has spoken.
+// Understands spoken Norwegian or English on this PC: Whisper, for Norwegian as the National Library of Norway trained it, run
+// by whisper.cpp on the graphics card, or without one on the processor. Downloaded only when the user asks for it, and run in
+// a second copy of this program: see Packs.cs. It only gets sound here; Microphone.cs records it and Speech.cs knows when someone has spoken.
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace NeatWindows
@@ -14,20 +15,14 @@ namespace NeatWindows
     static class SpeechPack
     {
         const string Packages = "https://api.nuget.org/v3-flatcontainer/";
-        public const string About = "https://huggingface.co/NbAiLab/nb-whisper-medium";
+        public const string AboutNorwegian = "https://huggingface.co/NbAiLab/nb-whisper-medium", AboutEnglish = "https://github.com/openai/whisper";
 
-        // The runtime is Microsoft's, for PCs that lack it. The engine is there twice, because the one for the graphics card
-        // cannot even be loaded where Windows has no Vulkan.
-        public static readonly Pack Files = new Pack("speech",
-            new PackPart { Name = "runtime.zip", Size = 2052033, Sum = "89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222",
-                Address = "https://files.pythonhosted.org/packages/98/33/be9ef68901200813fc174a06758b4ae48ca4eb58fa783280dd879d5fd048/msvc_runtime-14.51.36231-cp312-cp312-win_amd64.whl",
-                Holds = new[]
-                {
-                    Runtime("vcruntime140.dll", 178616, "d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7"),
-                    Runtime("vcruntime140_1.dll", 50112, "a7146c08f89fe5b04541ab507cdb59ff7b44534d4ba3c668a426c6450a03434e"),
-                    Runtime("msvcp140.dll", 643512, "7c26614e1d733892c2deac7e245ce115504b1d80592dd0a01b08e3e5a55f89ca"),
-                    Runtime("vcomp140.dll", 212920, "95d4ce4a6802d1e18b5e0e1722cc30ea72ca7e033f83828f05c0b7b993fe7cbf")
-                } },
+        const string Whisper = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/";
+
+        // The engine is there twice, because the one for the graphics card cannot even be loaded where Windows has no Vulkan.
+        static readonly PackPart[] Engines =
+        {
+            Runtime("runtime\\"),
             new PackPart { Name = "cpu.zip", Size = 22328333, Sum = "7c5b1c3891393123a7e6daa0bb9831d6aeb809e28fceeb917517e2b64ba0ff75",
                 Address = Packages + "whisper.net.runtime/1.9.6/whisper.net.runtime.1.9.6.nupkg",
                 Holds = new[]
@@ -48,13 +43,42 @@ namespace NeatWindows
                     Engine("gpu", "whisper.dll", 488448, "8292f1e4134e2983d341d3d4a5cc666807793bc8e1136eee0756ffd23ac54006")
                 } },
             new PackPart { Name = "speech.bin", Size = 885098, Sum = "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
-                Address = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin" },
+                Address = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin" }
+        };
+
+        public static readonly Pack Norwegian = new Pack("speech", Engines.Concat(new[]
+        {
             new PackPart { Name = "norwegian.bin", Size = 539212484, Sum = "18733de634af639a43b0f8c5f5a2ea0920de4c5b32a5570ec130981581c0e5e7",
-                Address = "https://huggingface.co/NbAiLab/nb-whisper-medium/resolve/0ed074d5985bd56ca4140159a9dbffbc3fb5117e/ggml-model-q5_0.bin" });
+                Address = "https://huggingface.co/NbAiLab/nb-whisper-medium/resolve/0ed074d5985bd56ca4140159a9dbffbc3fb5117e/ggml-model-q5_0.bin" }
+        }).ToArray());
+
+        // The second is for PCs without a graphics card that can do it: there the first needs ten seconds, and this one or two.
+        public static readonly Pack English = new Pack("speech", Engines.Concat(new[]
+        {
+            new PackPart { Name = "english.bin", Size = 574041195, Sum = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", Address = Whisper + "ggml-large-v3-turbo-q5_0.bin" },
+            new PackPart { Name = "english-small.bin", Size = 190098681, Sum = "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30", Address = Whisper + "ggml-small.en-q5_1.bin" }
+        }).ToArray());
+
+        // By AssistantOptions.speech. Null for the one of Windows.
+        public static Pack Of(string speech) { return speech == "norwegian" ? Norwegian : speech == "english" ? English : null; }
+
+        // Microsoft's, for PCs that lack it.
+        public static PackPart Runtime(string within)
+        {
+            return new PackPart { Name = "runtime.zip", Size = 2052033, Sum = "89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222",
+                Address = "https://files.pythonhosted.org/packages/98/33/be9ef68901200813fc174a06758b4ae48ca4eb58fa783280dd879d5fd048/msvc_runtime-14.51.36231-cp312-cp312-win_amd64.whl",
+                Holds = new[]
+                {
+                    Runtime(within + "vcruntime140.dll", 178616, "d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7"),
+                    Runtime(within + "vcruntime140_1.dll", 50112, "a7146c08f89fe5b04541ab507cdb59ff7b44534d4ba3c668a426c6450a03434e"),
+                    Runtime(within + "msvcp140.dll", 643512, "7c26614e1d733892c2deac7e245ce115504b1d80592dd0a01b08e3e5a55f89ca"),
+                    Runtime(within + "vcomp140.dll", 212920, "95d4ce4a6802d1e18b5e0e1722cc30ea72ca7e033f83828f05c0b7b993fe7cbf")
+                } };
+        }
 
         static PackPart Runtime(string name, int size, string sum)
         {
-            return new PackPart { Name = "runtime\\" + name, Size = size, Sum = sum, From = "msvc_runtime-14.51.36231.data/data/Scripts/" + name };
+            return new PackPart { Name = name, Size = size, Sum = sum, From = "msvc_runtime-14.51.36231.data/data/Scripts/" + Path.GetFileName(name) };
         }
 
         static PackPart Engine(string kind, string name, int size, string sum)
@@ -74,8 +98,9 @@ namespace NeatWindows
 
         const byte Mark = 1;                       // what comes before it is not from us
         volatile bool noCard;                      // the graphics card did not do. Tried again when the program starts again
+        string speech = "norwegian";               // or english
 
-        protected override string Arguments { get { return "--speech-engine " + (noCard ? "cpu" : "gpu"); } }
+        protected override string Arguments { get { return "--speech-engine " + (noCard ? "cpu " : "gpu ") + speech; } }
         protected override int Longest { get { return 90000; } }   // a graphics card can need 20 seconds the very first time
         protected override bool Ready(int first) { return first == 1; }
         protected override void Died() { noCard = true; }
@@ -119,8 +144,29 @@ namespace NeatWindows
                     }
         }
 
-        // Someone will speak from now on: forgets what it heard before.
-        public void Begin() { Ask(() => { Write(Asked(0, new short[0])); return Number(); }); }
+        // Someone will speak this language from now on: forgets what it heard before.
+        public void Begin(string language)
+        {
+            Choose(language);
+            Ask(() => { Write(Asked(0, new short[0])); return Number(); });
+        }
+
+        // So that the first words come sooner. Returns at once.
+        public void Prepare(string language)
+        {
+            ThreadPool.QueueUserWorkItem(delegate { try { lock (gate) { Choose(language); Warm(); } } catch (Exception) { } });
+        }
+
+        // The copy knows one language, because each needs a lot in memory.
+        void Choose(string language)
+        {
+            lock (gate)
+            {
+                if (speech == language) return;
+                Close();
+                speech = language;
+            }
+        }
 
         // How sure it is that a piece has someone speaking, from 0 to 1. In the order in which they were recorded.
         public double Speaks(short[] piece) { return Ask(() => { Write(Asked(piece.Length, piece)); return Number() / 1000.0; }); }
@@ -134,6 +180,8 @@ namespace NeatWindows
                 if (size < 0) throw new Exception("The speech recognition could not be loaded.");
                 string words = Encoding.UTF8.GetString(Read(size)).Trim();
                 Busy();
+                // Of noise the English ones make *thud*, [Music] or (wind blowing).
+                words = Regex.Replace(words, @"\*[^*]*\*|\[[^\]]*\]|^\([^)]*\)$|\u266A", "").Trim();
                 return words.Any(char.IsLetterOrDigit) ? words : "";   // of noise it makes a full stop
             });
         }
@@ -178,23 +226,25 @@ namespace NeatWindows
 
         // Reads a number: 0 before someone speaks, n for n samples to look at, -n for n samples to write down. Until the copy
         // that asks has ended.
-        public static void Run(bool card)
+        public static void Run(bool card, string speech)
         {
             NoErrorWindows();
             Stream output = Console.OpenStandardOutput();
             IntPtr ears = IntPtr.Zero, model = IntPtr.Zero;
             try
             {
-                Load(SpeechPack.Files.Libraries("runtime"));
-                Load(SpeechPack.Files.Libraries(card ? "gpu" : "cpu"));
+                Load(SpeechPack.Of(speech).Libraries("runtime"));
+                Load(SpeechPack.Of(speech).Libraries(card ? "gpu" : "cpu"));
                 whisper_log_set(Nothing, IntPtr.Zero);
-                Environment.CurrentDirectory = SpeechPack.Files.Folder;   // so that the names below have no letters it cannot read
+                Environment.CurrentDirectory = SpeechPack.Of(speech).Folder;   // so that the names below have no letters it cannot read
                 if (!card || HasCard()) ears = whisper_vad_init_from_file_with_params(Utf8("speech.bin"), new Listening { Threads = 1 });
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); }   // the other copy is told by the 0
             Answer(output, ears == IntPtr.Zero ? 0 : 1);
             if (ears == IntPtr.Zero) return;
 
+            bool english = speech == "english";
+            string file = !english ? "norwegian.bin" : card ? "english.bin" : "english-small.bin";
             // Meanwhile the user already speaks.
             var loaded = new ManualResetEvent(false);
             new Thread(() =>
@@ -203,9 +253,9 @@ namespace NeatWindows
                 {
                     IntPtr settings = whisper_context_default_params_by_ref();
                     Marshal.WriteByte(settings, 0, (byte)(card ? 1 : 0));   // use_gpu
-                    IntPtr m = whisper_init_from_file_with_params(Utf8("norwegian.bin"), settings);
+                    IntPtr m = whisper_init_from_file_with_params(Utf8(file), settings);
                     // The very first time the card has to get ready. If it is slow after that too, the processor is better.
-                    if (card && m != IntPtr.Zero && Seconds(m) > 2 && Seconds(m) > 3) m = IntPtr.Zero;
+                    if (card && m != IntPtr.Zero && Seconds(m, english) > 2 && Seconds(m, english) > 3) m = IntPtr.Zero;
                     model = m;
                 }
                 catch (Exception ex) { Console.Error.WriteLine(ex); }
@@ -227,7 +277,7 @@ namespace NeatWindows
                         if (asked > 0) { Answer(output, (int)(1000 * Sure(ears, samples))); continue; }
                         loaded.WaitOne();
                         byte[] words = null;
-                        try { if (model != IntPtr.Zero) words = Listen(model, card, samples); }
+                        try { if (model != IntPtr.Zero) words = Listen(model, card, english, samples); }
                         catch (Exception ex) { Console.Error.WriteLine(ex); }
                         Answer(output, words == null ? -1 : words.Length);
                         if (words != null) Answer(output, words);
@@ -236,10 +286,10 @@ namespace NeatWindows
                 catch (IOException) { }   // the other copy has ended
         }
 
-        static double Seconds(IntPtr model)
+        static double Seconds(IntPtr model, bool english)
         {
             var clock = Stopwatch.StartNew();
-            Listen(model, true, new float[Rate]);
+            Listen(model, true, english, new float[Rate]);
             return clock.Elapsed.TotalSeconds;
         }
 
@@ -252,9 +302,9 @@ namespace NeatWindows
             return sure.Max();
         }
 
-        static byte[] Listen(IntPtr model, bool card, float[] samples)
+        static byte[] Listen(IntPtr model, bool card, bool english, float[] samples)
         {
-            IntPtr s = whisper_full_default_params_by_ref(0), language = Utf8("no");
+            IntPtr s = whisper_full_default_params_by_ref(0), language = Utf8(english ? "en" : "no");
             int cores = Environment.ProcessorCount;   // or twice as many as there are
             try
             {

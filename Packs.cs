@@ -1,5 +1,5 @@
-// Large parts that are only downloaded when the user asks for them: the natural voices and the Norwegian speech recognition
-// of the AI assistant. And the second, unseen copy of this program that such a part runs in: an error in code that is not
+// Large parts that are only downloaded when the user asks for them: the natural voices and the speech recognition of the AI
+// assistant. And the second, unseen copy of this program that such a part runs in: an error in code that is not
 // ours would end the program and leave its files hidden.
 using System;
 using System.Collections.Generic;
@@ -27,6 +27,9 @@ namespace NeatWindows
 
     class Pack
     {
+        // Packs with the same folder share what has the same name, such as the engine of two languages.
+        static readonly List<Pack> all = new List<Pack>();
+
         readonly PackPart[] parts, files;
         readonly string folder;
         volatile bool busy, cancelled;
@@ -37,14 +40,19 @@ namespace NeatWindows
             this.folder = folder;
             this.parts = parts;
             files = parts.SelectMany(p => p.Holds ?? new[] { p }).ToArray();
+            lock (all) all.Add(this);
         }
+
+        // Files that its program makes there while it runs.
+        public string[] Scratch = { };
 
         public string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NeatWindows", folder); } }
 
         public bool Busy { get { return busy; } }
         public int Percent { get { return percent; } }
         public string Problem { get; private set; }
-        public int Megabytes { get { return (int)Math.Round(parts.Sum(p => (long)p.Size) / 1e6); } }
+        // What is still to be downloaded.
+        public int Megabytes { get { return (int)Math.Ceiling(parts.Where(p => !Here(p)).Sum(p => (long)p.Size) / 1e6); } }
 
         // On the thread that started it: it came further, is complete, or failed.
         public event Action Changed;
@@ -84,7 +92,7 @@ namespace NeatWindows
             new Thread(() =>
             {
                 // An error on this thread would end the program and leave its files hidden.
-                try { Fetch(tell); }
+                try { lock (string.Intern("NeatWindows pack " + folder)) Fetch(tell); }   // another one may be getting the same file
                 catch (Exception ex) { if (!cancelled) Problem = "Not downloaded: " + ex.Message; }
                 busy = false;
                 tell();
@@ -98,11 +106,11 @@ namespace NeatWindows
         {
             Directory.CreateDirectory(Folder);
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            long all = parts.Sum(p => (long)p.Size), done = 0;
-            foreach (PackPart p in parts)
+            // What came in before a failure is kept.
+            PackPart[] missing = parts.Where(p => !Here(p)).ToArray();
+            long all = missing.Sum(p => (long)p.Size), done = 0;
+            foreach (PackPart p in missing)
             {
-                // What came in before a failure is kept.
-                if (Here(p)) { done += p.Size; continue; }
                 string to = Place(p), part = to + ".part";
                 try
                 {
@@ -152,14 +160,20 @@ namespace NeatWindows
                 catch (Exception) { if (i == 20) throw; Thread.Sleep(100); }
         }
 
-        // Only what is ours.
+        // Only what is ours, and what no other one needs.
         void Delete()
         {
             if (!Directory.Exists(Folder)) return;
-            foreach (PackPart p in parts.Concat(files))
+            Pack[] others;
+            lock (all) others = all.Where(p => p != this && p.folder == folder && (p.busy || p.Installed)).ToArray();
+            var kept = new HashSet<string>(others.SelectMany(p => p.parts.Concat(p.files)).Select(p => p.Name));
+            foreach (string name in parts.Concat(files).Select(p => p.Name).Concat(Scratch).Where(n => !kept.Contains(n)))
                 foreach (string end in new[] { "", ".part" })
-                    if (File.Exists(Place(p) + end)) File.Delete(Place(p) + end);
-            foreach (string at in files.Select(p => Path.GetDirectoryName(Place(p))).Concat(new[] { Folder }).Distinct().OrderByDescending(d => d.Length))
+                    if (File.Exists(Path.Combine(Folder, name) + end)) File.Delete(Path.Combine(Folder, name) + end);
+            var folders = new HashSet<string> { Folder };   // also those with only folders in them
+            foreach (PackPart part in files)
+                for (string at = Path.GetDirectoryName(Place(part)); at.Length > Folder.Length; at = Path.GetDirectoryName(at)) folders.Add(at);
+            foreach (string at in folders.OrderByDescending(d => d.Length))
                 if (Directory.Exists(at) && !Directory.EnumerateFileSystemEntries(at).Any()) Directory.Delete(at);
         }
     }
@@ -203,13 +217,19 @@ namespace NeatWindows
                 if (!helper.HasExited) return;
                 Died();
             }
-            var p = new Process
-            {
-                StartInfo = new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, Arguments)
-                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true }
-            };
+            ProcessStartInfo program = Program();
+            program.UseShellExecute = false;
+            program.CreateNoWindow = program.RedirectStandardInput = program.RedirectStandardOutput = true;
+            var p = new Process { StartInfo = program };
             p.Start();
             helper = p;
+            Hello();
+        }
+
+        protected virtual ProcessStartInfo Program() { return new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, Arguments); }
+
+        protected virtual void Hello()
+        {
             if (!Ready(Number())) { Close(); throw new Exception("It could not be loaded."); }
             Greet();
         }

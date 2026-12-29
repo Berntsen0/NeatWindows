@@ -33,7 +33,7 @@ try {
         /r:"$md\Windows.Foundation.winmd" /r:"$md\Windows.Media.winmd" /r:"$md\Windows.Storage.winmd" /r:"$md\Windows.UI.winmd" /r:"$md\Windows.ApplicationModel.winmd" /r:"$md\Windows.Globalization.winmd" `
         /r:"$fw\System.Runtime.dll" /r:"$fw\System.Runtime.InteropServices.WindowsRuntime.dll" `
         $carried "/resource:$PSScriptRoot\assistant\AGENTS.md,AGENTS.md" `
-        @(Get-ChildItem "$PSScriptRoot\pictures\*.png" | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" }) `
+        @(Get-ChildItem "$PSScriptRoot\pictures\*.png", "$PSScriptRoot\voices\*.wav" | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" }) `
         (Get-ChildItem "$PSScriptRoot\*.cs", "$PSScriptRoot\win$windows\*.cs").FullName
     exit $LASTEXITCODE
 } finally { if (Test-Path $work) { Remove-Item -Recurse -Force $work } }

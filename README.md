@@ -5,7 +5,7 @@ NeatWindows tidies the Windows desktop. It puts your desktop icons in folders th
 - **Folders** that appear when you hold a hotkey or double-click the empty desktop. Drop icons on a folder to put them away, and drag them out to take them back.
 - **Search:** while the folders show, just type. It finds what is in any folder, and your installed apps. Start with `!` to search almost all files on the PC: `!invoice`. `!e:\ invoice` looks on one drive or in one folder, and `!invoice\` finds only folders.
 - **Widgets:** clocks, notes, weather, system load, Spotify, Discord and more. See [WIDGETS.md](WIDGETS.md).
-- **An AI assistant**, if you connect one of your own: Claude Code, Codex, Gemini CLI, Antigravity CLI, or an API with your key. A chat as a widget or on a hotkey, and another hotkey to talk with it over any program, with ten natural voices if you want them. See [WIDGETS.md](WIDGETS.md#ai-assistant).
+- **An AI assistant**, if you connect one of your own: Claude Code, Codex, Gemini CLI, Antigravity CLI, or an API with your key. A chat as a widget or on a hotkey, and another hotkey to talk with it over any program, with natural voices if you want them, also in Norwegian. See [WIDGETS.md](WIDGETS.md#ai-assistant).
 - **A clear or blurred taskbar**, and a Start menu of its own if you want one.
 - **Small dots** instead of notification banners. See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 
@@ -42,7 +42,7 @@ Some of what NeatWindows does is also what harmful programs do, so here is what,
 | Reads the company name in a program, and Windows' own list of games | To suggest a name such as "Games" for a new folder | [Naming.cs](Naming.cs) |
 | Runs the AI program you connected, unseen, when you ask it something. With **Full access** on, the AI runs commands, downloads, installs and changes files with your rights, without a question from Windows or NeatWindows each time | It is the point of the AI assistant. Full access is off until you turn it on in **Settings > AI assistant**, and without it the AI can only read files and look things up | [AssistantPrograms.cs](AssistantPrograms.cs), [AssistantApi.cs](AssistantApi.cs) |
 | Registers the hotkeys of the AI assistant with Windows, or looks whether those keys are down, and uses the microphone after you press them or the microphone button | To open the chat and write down what you say. It stops when you stop talking, and no sound is kept. If you turn on **Keep listening**, or if the AI asks something, it listens again after the answer. The screen glows at the edges meanwhile | [Assistant.cs](Assistant.cs), [Speech.cs](Speech.cs), [Microphone.cs](Microphone.cs), [Talk.cs](Talk.cs) |
-| Runs a second, unseen copy of itself while the assistant talks with a natural voice, and another while it listens in Norwegian | They load the engines for that, which are not ours. If one breaks, your folders go on | [Packs.cs](Packs.cs), [Voices.cs](Voices.cs), [SpeechEngine.cs](SpeechEngine.cs) |
+| Runs a second, unseen copy of itself while the assistant talks with a natural voice, and another while it listens in English or Norwegian. With a small Norwegian voice it runs Piper (`piper.exe`) instead | They load the engines for that, which are not ours. If one breaks, your folders go on | [Packs.cs](Packs.cs), [Voices.cs](Voices.cs), [NorwegianVoices.cs](NorwegianVoices.cs), [SpeakerEngine.cs](SpeakerEngine.cs), [SpeechEngine.cs](SpeechEngine.cs) |
 | Runs scripts that you put in a script widget | You choose the script, and it runs with your rights | [WidgetViews.cs](WidgetViews.cs) |
 
 Keys you press in other programs are not recorded. Your settings, the names of the files in your folders, and what you write in notes and lists are kept unencrypted in `config.json` beside the program, with copies in `backups`. None of it is sent, unless you or the AI assistant include it in a question to your AI. Keys for an AI are kept encrypted for your Windows account in `%LOCALAPPDATA%\NeatWindows\ai.keys`.
@@ -54,8 +54,8 @@ NeatWindows uses the internet for this only:
 - `discord.com`, to sign in, if you set up Discord.
 - The AI you connected, only when you use the assistant. What you write goes there, and so does what the AI reads on this PC to answer you: files, web pages and what commands say. With an API NeatWindows sends it itself; Claude Code and the other programs do it their own way.
 - Web pages that an AI you connected as an API asks to read. Claude Code and the other programs open theirs themselves.
-- `huggingface.co` and `nuget.org`, once, if you download the natural voices or the Norwegian speech recognition, and `files.pythonhosted.org` for the latter. Each file has to be exactly the one this version was tried with.
-- Microsoft, when you speak to the assistant and online speech recognition is on in Windows. If it is off, or if you chose Norwegian in the settings, the words are recognised on this PC.
+- `huggingface.co`, and `nuget.org`, `github.com` or `files.pythonhosted.org`, once, if you download voices or the English or Norwegian speech recognition. Each file has to be exactly the one this version was tried with.
+- Microsoft, when you speak to the assistant and online speech recognition is on in Windows. If it is off, or if you chose English or Norwegian in the settings, the words are recognised on this PC.
 
 Updates only install if they are signed with the developer's key. See [Updates.cs](Updates.cs).
 

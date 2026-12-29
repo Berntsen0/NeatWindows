@@ -32,8 +32,9 @@ namespace NeatWindows
         public bool sendSpoken { get; set; }                       // sends what was said in the chat without waiting for Enter
         public bool speakAnswers { get; set; }                     // reads the answer to a spoken question aloud
         public bool keepListening { get; set; }                    // listens again after each answer
-        public string speech { get; set; }                         // who writes down what is said: empty for Windows, or norwegian
+        public string speech { get; set; }                         // who writes down what is said: empty for Windows, norwegian or english
         public string voice { get; set; }                          // empty: of Windows, in the language of the question. Or "natural:F1", or the ID of one of Windows
+        public string norwegianVoice { get; set; }                 // reads Norwegian: empty for Windows, or the Id of a NorwegianVoice
         public double voiceSpeed { get; set; }                     // 1 is normal
         public int voiceVolume { get; set; }                       // percent
         public bool glow { get; set; }                             // around the screen while it listens or talks
@@ -63,8 +64,9 @@ namespace NeatWindows
             }
             hotkeyDoes = null;
             hotkey = null;
-            speech = Look.OneOf(new[] { "", "norwegian" }, speech);
+            speech = Look.OneOf(new[] { "", "norwegian", "english" }, speech);
             voice = voice ?? "";
+            norwegianVoice = NorwegianVoice.Of(norwegianVoice) == null ? "" : norwegianVoice;
             voiceSpeed = voiceSpeed <= 0 ? 1 : Math.Max(0.7, Math.Min(1.6, voiceSpeed));
             voiceVolume = Math.Max(0, Math.Min(100, voiceVolume));
             captions = (captions ?? new CaptionOptions()).Check();

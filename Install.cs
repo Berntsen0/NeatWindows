@@ -389,7 +389,7 @@ namespace NeatWindows
             Delete(Path.Combine(data, "ai.keys"));
             Delete(Path.Combine(data, "AGENTS.md"));
             Delete(Path.Combine(data, "AGENTS.old.md"));
-            foreach (Pack pack in new[] { VoicePack.Files, SpeechPack.Files })
+            foreach (Pack pack in new[] { VoicePack.Files, NorwegianVoice.Small, NorwegianVoice.Large, SpeechPack.Norwegian, SpeechPack.English })
                 try { pack.Remove(); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
