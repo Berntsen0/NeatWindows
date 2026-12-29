@@ -325,7 +325,8 @@ namespace NeatWindows
         static readonly TimeSpan Fast = TimeSpan.FromMilliseconds(10), Slow = TimeSpan.FromMilliseconds(100);
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = Fast };
         readonly Stopwatch clock = Stopwatch.StartNew();
-        Forms.NotifyIcon tray, panelIcon;
+        Forms.NotifyIcon tray;
+        PanelIcon panelIcon;
         readonly MouseWatch mouse;
         QuickPanel panel;
         long panelClosed = -1000;
@@ -547,14 +548,13 @@ namespace NeatWindows
             ApplyStart();
             if (config.taskbar.panel && panelIcon == null)
             {
-                panelIcon = new Forms.NotifyIcon { Icon = AppIcon.Panel(Forms.SystemInformation.SmallIconSize.Width), Text = "Quick panel", Visible = true };
                 // A click on it while the panel is open closes that already when the button goes down, because it loses the focus.
                 // Letting go must not open it again. (Windows 11 tells of the press only then, too.)
-                panelIcon.MouseUp += delegate
+                panelIcon = new PanelIcon(delegate
                 {
                     if (panel != null) panel.Dismiss();
                     else if (clock.ElapsedMilliseconds - panelClosed > 500) OpenPanel();
-                };
+                });
             }
             else if (!config.taskbar.panel && panelIcon != null)
             {

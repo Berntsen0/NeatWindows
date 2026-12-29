@@ -1,4 +1,4 @@
-// A small panel by the clock: weather, volume, network and keyboard language.
+// A small panel by the clock: weather, volume, network and keyboard language. And its icon there.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -19,6 +19,73 @@ using Forms = System.Windows.Forms;
 
 namespace NeatWindows
 {
+    // The panel's icon by the clock. Windows 10 forgets the second icon of a program: one that the user dragged out of the hidden
+    // part is mostly back in there at the next start. An icon with a name of its own (a GUID) is remembered, and those of .NET
+    // cannot have one.
+    class PanelIcon : Forms.NativeWindow, IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Data
+        {
+            public int Size;
+            public IntPtr Window;
+            public int Id, Flags, Message;
+            public IntPtr Icon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text;
+            public int State, StateMask;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info;
+            public int Version;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string InfoTitle;
+            public int InfoFlags;
+            public Guid Name;
+            public IntPtr LargeIcon;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIcon(int what, ref Data data);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessage(string name);
+
+        const int Add = 0, Delete = 2, Mouse = 0x8001;
+        static readonly int TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
+
+        readonly System.Drawing.Icon icon = AppIcon.Panel(Forms.SystemInformation.SmallIconSize.Width);
+        readonly Action pressed;
+        Data data;
+
+        public PanelIcon(Action pressed)
+        {
+            this.pressed = pressed;
+            CreateHandle(new Forms.CreateParams());
+            data = new Data { Size = Marshal.SizeOf(typeof(Data)), Window = Handle, Id = 2, Flags = 1 | 2 | 4 /* MESSAGE, ICON, TIP */, Message = Mouse, Icon = icon.Handle, Text = "Quick panel" };
+            if (Platform.ForgetsIcons)
+            {
+                data.Flags |= 0x20;   // GUID
+                // Windows ties the name to the place of the program, so each copy gets another one.
+                using (var md5 = System.Security.Cryptography.MD5.Create())
+                    data.Name = new Guid(md5.ComputeHash(Encoding.UTF8.GetBytes(typeof(PanelIcon).Assembly.Location.ToLowerInvariant())));
+            }
+            Show();
+        }
+
+        void Show()
+        {
+            Shell_NotifyIcon(Delete, ref data);   // one that a killed copy left there: a name is only taken once
+            Shell_NotifyIcon(Add, ref data);
+        }
+
+        protected override void WndProc(ref Forms.Message m)
+        {
+            long what = m.LParam.ToInt64();
+            if (m.Msg == Mouse && (what == 0x202 || what == 0x205 || what == 0x208 /* a button of the mouse goes up */)) pressed();
+            if (m.Msg == TaskbarCreated) Show();   // Explorer was restarted
+            base.WndProc(ref m);
+        }
+
+        public void Dispose()
+        {
+            Shell_NotifyIcon(Delete, ref data);
+            DestroyHandle();
+        }
+    }
+
     class QuickPanel : Window
     {
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();

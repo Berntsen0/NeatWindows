@@ -1,6 +1,7 @@
 # The quick panel: it opens in front by command and by its icon, and closes by Esc, a click elsewhere and its icon (-part open).
 # The lock of the keyboard layout in it (-part lock): only in a virtual machine, because Windows gets a second layout for it.
-# The program's main icon beside it: a click opens the settings, and what its menu does (-part icon).
+# Both icons of the program by the clock (-part icon): a click on the main one opens the settings, what its menu does, the one of
+# the panel stays where the user put it, and in a virtual machine both come back when Explorer is restarted.
 # Without a city for the weather, so nothing is sent. In a virtual machine the first part is done a second time with a taskbar
 # that hides itself. Its settings and pictures are in %TEMP%\neatwindows-panel.
 param([ValidateSet('open', 'lock', 'icon')][string]$part = 'open', [string]$exe = "$PSScriptRoot\NeatWindows-test.exe")
@@ -73,7 +74,7 @@ $x, $y = [int]($screen.Bounds.Width * 0.3), [int]($screen.Bounds.Height * 0.55) 
 # Windows 11 calls an icon by its first text and the one it has now. The main icon has none at first, which leaves a space.
 function Get-Icon($name = 'Quick panel') { $bar = Get-Taskbar; foreach ($n in $name, " $name") { $at = Find-Middle $bar NameProperty $n; if ($at) { return $at } } }
 # Windows puts an icon in the hidden part, and this takes it out. Windows 11 has a list for that in the registry. On Windows 10
-# a script can only drag it, as a person does, and that is forgotten when the test ends.
+# a script can only drag it, as a person does.
 function Show-Icon($name = 'Quick panel') {
   $list = 'HKCU:\Control Panel\NotifyIconSettings'; $t = [Diagnostics.Stopwatch]::StartNew()
   while ((Test-Path $list) -and -not (Get-Icon $name) -and $t.ElapsedMilliseconds -lt 6000) {
@@ -137,7 +138,7 @@ if ($part -eq 'lock') {
 }
 if ($part -eq 'icon') {
   $place = Get-FreePlace; $main = 'NeatWindows - hold F24'
-  [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); visibleSeconds=2; folders=@(@{ id='a1'; name='zz NW icon'; x=$place.x; y=$place.y; apps=@() }); notifications=@{ on=$false } } | ConvertTo-Json -Depth 5))
+  [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); visibleSeconds=2; folders=@(@{ id='a1'; name='zz NW icon'; x=$place.x; y=$place.y; apps=@() }); taskbar=@{ panel=$true }; notifications=@{ on=$false } } | ConvertTo-Json -Depth 5))
   function In-Front($title) { [Desk]::Front() -like "*'$title'*" }
   # A right-click on the icon, and then on an entry of its menu.
   function Choose($entry) {
@@ -160,6 +161,15 @@ if ($part -eq 'icon') {
     Choose 'Show folders'; Check '"Show folders" shows them' { -not (Gone) }; Check 'and they go by themselves' { Gone }
     Choose 'New folder'; Check '"New folder" makes one and opens it' { @((Config).folders).Count -eq 2 -and (Get-Panel) }; [In]::Esc(); Start-Sleep -Milliseconds 500
     Choose 'Exit'; Check '"Exit" ends the program' { $app.HasExited }
+    foreach ($n in 1..3) {
+      $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru; Wait-Started $cfg; Start-Sleep 1
+      if ($n -eq 1) { Show-Icon; if (-not (Get-Icon)) { throw 'the icon of the panel is not on the taskbar' } } else { Check "the icon of the panel is still there at start $n" { [bool](Get-Icon) } }
+      if ($n -lt 3) { Stop-App $app }
+    }
+    if ((Get-CimInstance Win32_ComputerSystem).Model -eq 'VirtualBox') {
+      Stop-Process -Name explorer -Force; Start-Sleep 5; Check 'both icons come back when Explorer is restarted' { (Get-Icon) -and (Get-Icon $main) }
+      $at = Get-Icon; if ($at) { [In]::Click($at[0], $at[1]) }; Check 'and a click on the one of the panel opens it' { Front }; [In]::Esc()
+    }
     Check 'no errors logged' (-not (Test-Path "$cfg.errors.log"))
   } finally { Stop-App $app; Restore-Windows; if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 6 } }
   "$failed failed; pictures in $work"; exit [int]($failed -gt 0)
