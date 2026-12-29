@@ -101,11 +101,11 @@ Then open it as a widget, with a hotkey, from the menu of the icon by the clock,
 | Voice keys | it works or talks | Listens to something new, and does that instead |
 | Esc twice within a second | always | Stops everything |
 
-**The small text** shows the newest messages over other programs meanwhile, and what is heard. Clicks go through it. You choose its place, width, text size, background, how many messages, and how long it stays, or turn it off. While it listens, a glow lies around the screen, and a violet one while it talks. That can be turned off too.
+**The small text** shows the newest messages over other programs meanwhile, and what is heard. When you begin with something new, the last question and answer go from it; the AI still knows them, and they are in the chat. Clicks go through it. You choose its place, width, text size, background, how many messages, and how long it stays, or turn it off. While it listens, a glow lies around the screen, and a violet one while it talks. That can be turned off too.
 
 **Voices.** Choose one of Windows, or download ten natural ones (154 MB, once). They are the free [Supertonic 3](https://github.com/supertone-inc/supertonic), run on your PC, and speak English, Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. For other languages a voice of Windows is used. They need about 350 MB of memory while you talk, and let go of it three minutes later.
 
-**Norwegian voices** are chosen apart, because the ten above do not speak it. Windows has one. There are two downloads with more:
+**Norwegian voices** are chosen apart, because the ten above do not speak it. While Norwegian is chosen under **What you say**, the settings show only these. Windows has one. There are two downloads with more:
 
 | Download | Voices | Needs |
 | --- | --- | --- |

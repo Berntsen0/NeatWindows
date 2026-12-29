@@ -161,6 +161,16 @@ namespace NeatWindows
         void VoiceRows(StackPanel card)
         {
             Func<AssistantOptions> o = () => owner.Config.assistant;
+            // Who speaks Norwegian is answered in it, so then only voices that can do that are here.
+            if (o().speech != "norwegian") VoiceRow(card);
+            NorwegianRows(card);
+            Row(card, "Speed", "", Slider("Voice speed", 70, 160, 5, o().voiceSpeed * 100, v => v.ToString("0") + " %", v => { o().voiceSpeed = v / 100; owner.SaveSoon(); }));
+            Row(card, "Volume", "", Slider("Voice volume", 5, 100, 5, o().voiceVolume, v => v.ToString("0") + " %", v => { o().voiceVolume = (int)Math.Round(v); owner.SaveSoon(); }));
+        }
+
+        void VoiceRow(StackPanel card)
+        {
+            Func<AssistantOptions> o = () => owner.Config.assistant;
             NaturalVoice natural = NaturalVoice.All.FirstOrDefault(v => v.Id == o().voice);
             Button which = Button("Voice", natural != null ? natural.Name : o().voice.Length == 0 ? "Windows" : "...", null);
             which.MinWidth = 160;
@@ -203,9 +213,6 @@ namespace NeatWindows
                     if (NaturalVoice.All.Any(v => v.Id == o().voice)) o().voice = "";
                     owner.Voice.Release();
                 });
-            NorwegianRows(card);
-            Row(card, "Speed", "", Slider("Voice speed", 70, 160, 5, o().voiceSpeed * 100, v => v.ToString("0") + " %", v => { o().voiceSpeed = v / 100; owner.SaveSoon(); }));
-            Row(card, "Volume", "", Slider("Voice volume", 5, 100, 5, o().voiceVolume, v => v.ToString("0") + " %", v => { o().voiceVolume = (int)Math.Round(v); owner.SaveSoon(); }));
         }
 
         // The natural voices do not speak it.

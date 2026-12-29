@@ -33,6 +33,7 @@ namespace NeatWindows
         bool writing;                  // it no longer is, but what was said is not written down yet
         bool wasDown;
         bool between;                  // what was heard is being handed over
+        int past = -1;                 // the question that is over, because the user begins with another. The window no longer shows it
         long pressedAt = -Twice;
         string heard = "", problem = "";
 
@@ -69,6 +70,7 @@ namespace NeatWindows
             }
             heard = problem = "";
             open = writing = false;
+            past = again ? -1 : owner.Chat.Question;
             owner.Voice.Prepare();
             Listener mine = listener = new Listener(owner.Config.assistant.speech);
             mine.Started += () => { if (listener == mine) { open = true; owner.Voice.Listening(this, true); } };
@@ -172,8 +174,18 @@ namespace NeatWindows
             if (!Options.on) { if (captions != null) captions.Close(); return; }
             if (on) Make();
             string state = listener != null ? writing ? "Writing it down" : open ? "Listening" : "Getting ready to listen" : owner.Voice.Talking ? "Talking" : owner.Chat.Busy || on && owner.Voice.Reads ? "Working" : "";
-            captions.Set(owner.Chat.Lines, heard, state, problem, Options);
+            captions.Set(Now(), heard, state, problem, Options);
             if (on) captions.Stay();
+        }
+
+        // Only what belongs to the newest question. The AI still knows the ones before, and they are in the chat.
+        List<ChatLine> Now()
+        {
+            if (listener == null && (owner.Chat.Busy || owner.Voice.Reads)) past = -1;   // nothing new was said, so it goes on with it
+            List<ChatLine> all = owner.Chat.Lines;
+            if (past == owner.Chat.Question) return new List<ChatLine>();
+            int from = Math.Max(0, all.FindLastIndex(l => l.Kind == ChatKind.User) + (listener != null ? 1 : 0));   // what it asked, while the user answers
+            return all.GetRange(from, all.Count - from);
         }
 
         void Make()
