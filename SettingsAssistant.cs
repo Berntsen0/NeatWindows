@@ -91,8 +91,9 @@ namespace NeatWindows
             Switch(card, "Keep listening", "After an answer it listens again, so that you can go on talking. Off: only when it asks you something.", () => o().keepListening, on => o().keepListening = on);
             Switch(card, "Send what I say", "In the chat, sends it when you stop talking. Off: it waits in the box until you press Enter.", () => o().sendSpoken, on => o().sendSpoken = on);
             Switch(card, "Glow around the screen", "While it listens, and in violet while it talks.", () => o().glow, on => o().glow = on);
-            Row(card, "Speech", "Windows writes down what you say. Turn on online speech recognition there for the best result and more languages.",
-                Button("Speech settings", "Windows settings", () => Start("ms-settings:privacy-speech")));
+
+            card = Section(body, "What you say");
+            SpeechRows(card);
 
             card = Section(body, "Small text while you talk");
             CaptionRows(card);
@@ -170,7 +171,7 @@ namespace NeatWindows
             {
                 Later(() => Voice.WindowsVoices().Select(v => new KeyValuePair<string, string>(v.Id, v.DisplayName + "  (" + v.Language + ")")).ToList(), (windows, problem) =>
                 {
-                    var all = VoicePack.Installed ? NaturalVoice.All.Select(v => new KeyValuePair<string, string>(v.Id, v.Name)).ToList() : new List<KeyValuePair<string, string>>();
+                    var all = VoicePack.Files.Installed ? NaturalVoice.All.Select(v => new KeyValuePair<string, string>(v.Id, v.Name)).ToList() : new List<KeyValuePair<string, string>>();
                     all.Add(new KeyValuePair<string, string>("", usual));
                     all.AddRange(windows ?? new List<KeyValuePair<string, string>>());
                     ShowMenu(which, all.Select(v => v.Value), all.Where(v => v.Key == o().voice).Select(v => v.Value).FirstOrDefault(), name =>
@@ -188,58 +189,110 @@ namespace NeatWindows
             play.Margin = new Thickness(8, 0, 0, 0);
             both.Children.Add(play);
             Row(card, "Voice", "Choosing one lets you hear it. If a voice does not speak your language, one of Windows does it.", both);
-            PackRow(card);
+            PackRow(card, VoicePack.Files, "Natural voices", "Ten that sound like people, in 31 languages. Made on this PC by the free Supertonic 3, so nothing you hear is sent anywhere.",
+                Button("Licence of the natural voices", "Licence", () => Start(VoicePack.Licence)), () => "Downloaded. Choose one above.", () => "",
+                () =>
+                {
+                    // Who downloads them wants one of them.
+                    if (o().voice.Length > 0) return;
+                    o().voice = NaturalVoice.All[0].Id;
+                    if (IsLoaded) owner.Voice.Try();
+                },
+                () =>
+                {
+                    if (NaturalVoice.All.Any(v => v.Id == o().voice)) o().voice = "";
+                    owner.Voice.Release();
+                });
             Row(card, "Speed", "", Slider("Voice speed", 70, 160, 5, o().voiceSpeed * 100, v => v.ToString("0") + " %", v => { o().voiceSpeed = v / 100; owner.SaveSoon(); }));
             Row(card, "Volume", "", Slider("Voice volume", 5, 100, 5, o().voiceVolume, v => v.ToString("0") + " %", v => { o().voiceVolume = (int)Math.Round(v); owner.SaveSoon(); }));
         }
 
-        void PackRow(StackPanel card)
+        void SpeechRows(StackPanel card)
+        {
+            Func<AssistantOptions> o = () => owner.Config.assistant;
+            Row(card, "Speech recognition", "Who writes down what you say. Norwegian also takes English, but writes it down in Norwegian.",
+                Choice("Speech recognition", new[] { "Windows", "Norwegian" }, o().speech == "norwegian" ? 1 : 0, i =>
+                {
+                    o().speech = i == 1 ? "norwegian" : "";
+                    owner.SaveSoon();
+                    if (i == 1 && SpeechPack.Files.Installed) SpeechEngine.Shared.Prepare();   // the first time takes longer
+                    Build();
+                }));
+            if (o().speech.Length == 0)
+                Row(card, "Languages of Windows", "Turn on online speech recognition there for the best result and more languages.",
+                    Button("Speech settings", "Windows settings", () => Start("ms-settings:privacy-speech")));
+            PackRow(card, SpeechPack.Files, "Norwegian", "Whisper, as the National Library of Norway trained it. It runs on this PC, so nothing you say is sent to anyone but your AI, as text. Quickest with a graphics card.",
+                Button("About the Norwegian speech recognition", "About", () => Start(SpeechPack.About)),
+                () => o().speech.Length > 0 ? "Downloaded and in use." : "Downloaded. Choose it above.",
+                () => o().speech.Length > 0 ? "Not downloaded yet, so it cannot listen." : "",
+                () =>
+                {
+                    o().speech = "norwegian";
+                    SpeechEngine.Shared.Prepare();
+                },
+                () =>
+                {
+                    o().speech = "";
+                    SpeechEngine.Shared.Close();
+                });
+        }
+
+        // What can be downloaded, with a button that also cancels and removes. Gotten: also when this page is gone by then.
+        void PackRow(StackPanel card, Pack pack, string name, string explain, Button about, Func<string> ready, Func<string> missing, Action gotten, Action leave)
         {
             var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-            Button licence = Button("Licence of the natural voices", "Licence", () => Start(VoicePack.Licence)), act = Button("Natural voices", "", null);
+            Button act = Button(name, "", null);
             act.Margin = new Thickness(8, 0, 0, 0);
-            buttons.Children.Add(licence);
+            buttons.Children.Add(about);
             buttons.Children.Add(act);
-            var row = (StackPanel)Row(card, "Natural voices", "Ten that sound like people, in 31 languages. Made on this PC by the free Supertonic 3, so nothing you hear is sent anywhere.", buttons);
+            var row = (StackPanel)Row(card, name, explain, buttons);
             TextBlock note = Faint("");
             note.Margin = new Thickness(0, 6, 0, 0);
-            AutomationProperties.SetAutomationId(note, "natural voices state");
+            AutomationProperties.SetAutomationId(note, name.ToLowerInvariant() + " state");
             row.Children.Add(note);
             Action show = () =>
             {
-                bool here = !VoicePack.Busy && VoicePack.Installed;
-                act.Content = VoicePack.Busy ? "Cancel" : here ? "Remove" : "Download (" + VoicePack.Megabytes + " MB)";
-                note.Text = VoicePack.Busy ? "Downloading: " + VoicePack.Percent + " %" : VoicePack.Problem ?? (here ? "Downloaded. Choose one above." : "");
+                bool here = !pack.Busy && pack.Installed;
+                act.Content = pack.Busy ? "Cancel" : here ? "Remove" : "Download (" + pack.Megabytes + " MB)";
+                note.Text = pack.Busy ? "Downloading: " + pack.Percent + " %" : pack.Problem ?? (here ? ready() : missing());
                 note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             };
             show();
             int mine = built;
-            bool was = VoicePack.Busy;
+            bool was = pack.Busy;
             Action changed = null;
             changed = () =>
             {
-                if (mine != built || !IsLoaded) { VoicePack.Changed -= changed; return; }
+                if (mine != built || !IsLoaded) { pack.Changed -= changed; return; }
                 show();
-                if (was && !VoicePack.Busy && VoicePack.Installed && owner.Config.assistant.voice.Length == 0)
-                {
-                    // Who downloads them wants one of them.
-                    owner.Config.assistant.voice = NaturalVoice.All[0].Id;
-                    owner.SaveSoon();
-                    Build();
-                    owner.Voice.Try();
-                }
-                was = VoicePack.Busy;
+                // Later: first Gotten changes the settings.
+                if (was && !pack.Busy && pack.Installed) Dispatcher.BeginInvoke(new Action(() => { if (mine == built) Build(); }));
+                was = pack.Busy;
             };
-            VoicePack.Changed += changed;
+            pack.Changed += changed;
             act.Click += delegate
             {
-                if (VoicePack.Busy) { VoicePack.Cancel(); return; }
-                if (!VoicePack.Installed) { was = true; VoicePack.Download(); return; }
-                if (NaturalVoice.All.Any(v => v.Id == owner.Config.assistant.voice)) owner.Config.assistant.voice = "";
+                if (pack.Busy) { pack.Cancel(); return; }
+                if (!pack.Installed)
+                {
+                    was = true;
+                    Action done = null;
+                    done = () =>
+                    {
+                        if (pack.Busy) return;
+                        pack.Changed -= done;
+                        if (!pack.Installed) return;
+                        gotten();
+                        owner.SaveSoon();
+                    };
+                    pack.Changed += done;
+                    pack.Download();
+                    return;
+                }
+                leave();
                 owner.SaveSoon();
-                owner.Voice.Release();
                 act.IsEnabled = false;
-                Later(() => { VoicePack.Remove(); return true; }, (ok, problem) =>
+                Later(() => { pack.Remove(); return true; }, (ok, problem) =>
                 {
                     if (problem == null) { Build(); return; }
                     act.IsEnabled = true;

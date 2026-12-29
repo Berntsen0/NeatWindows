@@ -1,8 +1,8 @@
 # The AI assistant with pretend programs and a pretend server: its window, settings page, hotkey, answers, steps, errors,
 # stopping, going on with a conversation, and full access. No real AI is asked and nothing is sent to the internet.
-# -part runs only some of it: page (the settings), chat (Claude Code), programs (the others), api, keys, widget, voice and talk (only in the VM; voice downloads the natural voices, 154 MB). They do not need each other.
+# -part runs only some of it: page (the settings), chat (Claude Code), programs (the others), api, keys, widget, voice, talk and norwegian (only in the VM; voice downloads the natural voices, 154 MB, and norwegian the speech recognition, 603 MB). They do not need each other.
 param([string]$part = 'all')
-$parts = 'page', 'chat', 'programs', 'api', 'keys', 'widget', 'voice', 'talk'
+$parts = 'page', 'chat', 'programs', 'api', 'keys', 'widget', 'voice', 'talk', 'norwegian'
 $wanted = if ($part -eq 'all') { $parts } else { @($part -split '[, ]+' | Where-Object { $_ }) }
 foreach ($p in $wanted) { if ($p -notin $parts) { "unknown part '$p'; use: $($parts -join ', ')"; exit 1 } }
 $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -41,7 +41,13 @@ function Shot($n, $title = 'NeatWindows assistant') { Start-Sleep -Milliseconds 
 # The settings, changed in the file as a user could. The program reads them within a second or so.
 function Configure($change) { $c = [IO.File]::ReadAllText($cfg) | ConvertFrom-Json; & $change $c; [IO.File]::WriteAllText($cfg, ($c | ConvertTo-Json -Depth 8)) }
 function Need($full) { if ((Head).Contains('Full access') -ne $full) { Configure { param($c) $c.assistant.fullAccess = $full }; if (-not (WaitFor { (Head).Contains('Full access') -eq $full })) { throw "full access did not change: $(Head)" } } }
-function Provider($id, $name) { Configure { param($c) $c.assistant.provider = $id }; if (-not (WaitFor { (Head) -like "$name*" })) { throw "the settings were not read: $(Head)" } }
+# Not without need: once the program has read the file again the chat is a new one, and no longer listens.
+function Provider($id, $name) { if ((Config).assistant.provider -eq $id -and (Head) -like "$name*") { return }; Configure { param($c) $c.assistant.provider = $id }; if (-not (WaitFor { (Head) -like "$name*" })) { throw "the settings were not read: $(Head)" } }
+# Talking without the chat: its small window, and all that it showed until something happened.
+function Small { $w = Window 'NeatWindows captions'; if ($w) { @($w.FindAll($all, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name -replace '\s*\n\s*', ' ' }) -join ' / ' } }
+function Watch($until, $ms = 25000) { $script:seen = @(); $t = [Diagnostics.Stopwatch]::StartNew(); do { $now = Small; if ($now -and $now -notin $seen) { $script:seen += $now }; Start-Sleep -Milliseconds 40 } while ($t.ElapsedMilliseconds -lt $ms -and -not (& $until)); "      it showed: $($seen -join ' // ')" }
+function Voice-Key { Key 0x84; Key 0x84 $true }
+function Told { if (Test-Path "$work\claude.said") { ((Said-To claude) -split "`n")[0] } }
 function Head { (Window).FindFirst($all, (New-Object $P $A::AutomationIdProperty, 'assistant model')).Current.Name }
 
 # ---- One pretend program for all four. It keeps what it was given, and answers by what was said.
@@ -131,6 +137,7 @@ $server = Start-Job -ArgumentList $port, $work, $made {
 [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; folders=@()
   assistant=@{ provider=''; paths=$paths; models=@{ other='pretend-a'; claude='haiku' }; address="http://localhost:$port/v1"; fullAccess=$false; hotkeyDoes='off'; hotkey=@() } } | ConvertTo-Json -Depth 5))
 $env:NEATWINDOWS_TEST_SAYS = "$work\says.txt"   # while this file is there, its lines are what is heard
+$env:NEATWINDOWS_TEST_HEARS = "$work\hears.wav"   # and this is the sound of the microphone, for the Norwegian speech recognition
 $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
 try {
   Start-Sleep -Milliseconds 1200
@@ -358,8 +365,8 @@ try {
     Check 'and it knew that its answer is heard' { (Said-To claude) -match '^Hallo[\s\S]*read aloud' }
 
     # The natural voices: the real download, and each kind of answer.
-    $pack = & $n VoicePack; $get = { param($p) $pack.GetProperty($p).GetValue($null) }; $t = [Diagnostics.Stopwatch]::StartNew()
-    $pack.GetMethod('Download').Invoke($null, @())
+    $pack = (& $n VoicePack).GetField('Files').GetValue($null); $get = { param($p) $pack.GetType().GetProperty($p).GetValue($pack) }; $t = [Diagnostics.Stopwatch]::StartNew()
+    $pack.GetType().GetMethod('Download').Invoke($pack, @())
     & $frames 280000 { -not (& $get 'Busy') } | Out-Null
     "      downloaded in $([int]$t.Elapsed.TotalSeconds) s  $(& $get 'Problem')"
     Check 'the natural voices are downloaded' { & $get 'Installed' }
@@ -376,7 +383,7 @@ try {
     Check 'an answer is read with it' { (& $frames 20000 $on) -and (& $helpers) -eq 1 }
     & $frames 15000 { -not (& $on) } | Out-Null; $voice.GetType().GetMethod('Close').Invoke($voice, @())
 
-    $pack.GetMethod('Remove').Invoke($null, @())
+    $pack.GetType().GetMethod('Remove').Invoke($pack, @())
     Check 'the voices can be removed again' { -not (Test-Path "$env:LOCALAPPDATA\NeatWindows\voices") }
     Check 'and what was typed is still there' { (Named 'Ask the assistant' (Window) Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -like 'before*' }
   }
@@ -389,9 +396,7 @@ try {
     Configure { param($c) $c.assistant.voiceKeys = @('F21'); $c.assistant.captions = @{ on = $true; stay = 3; messages = 3 } }
     Check 'the settings are read' { (Config).assistant.captions.width -eq 340 -and (Config).assistant.captions.stay -eq 3 }
     (Window).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
-    function Watch($until, $ms = 25000) { $script:seen = @(); $t = [Diagnostics.Stopwatch]::StartNew(); do { $now = Small; if ($now -and $now -notin $seen) { $script:seen += $now }; Start-Sleep -Milliseconds 40 } while ($t.ElapsedMilliseconds -lt $ms -and -not (& $until)); "      it showed: $($seen -join ' // ')" }
     # Talking without the chat. There is no microphone, so it says so, in the small window or in a message.
-    function Small { $w = Window 'NeatWindows captions'; if ($w) { @($w.FindAll($all, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name -replace '\s*\n\s*', ' ' }) -join ' / ' } }
     Start-Process $exe -ArgumentList "`"$cfg`" --talk" -Wait
     Watch { $now -match 'Nothing was heard|could not listen' }
     Check 'the small window shows what it does, without the chat' { $seen -match 'isten' -and -not (Window) }
@@ -400,9 +405,7 @@ try {
     Check 'and goes away by itself' { WaitFor { -not (Window 'NeatWindows captions') } 12000 }
 
     # A whole conversation, with pretend speech. The program answers with a question, so it listens again by itself.
-    function Voice-Key { Key 0x84; Key 0x84 $true }
     function Speak($lines) { [IO.File]::WriteAllLines("$work\says.txt", [string[]]$lines); Voice-Key }
-    function Told { if (Test-Path "$work\claude.said") { ((Said-To claude) -split "`n")[0] } }
     Speak 'ASKS me', 'And more'
     Watch { (Told) -eq 'And more' -and -not (Window 'NeatWindows captions') }
     Check 'what is heard is shown and sent, and the answer read' { $seen -match '^Listening / ASKS me' -and $seen -match '^Working' -and $seen -match '^Talking.*Shall I' }
@@ -436,6 +439,47 @@ try {
     $b = New-Object Drawing.Bitmap 700, 300; $g = [Drawing.Graphics]::FromImage($b); $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $g.CopyFromScreen($s.Right - 700, $s.Bottom - 300, 0, 0, $b.Size); $b.Save("$work\captions2.png")
     Check 'it lies in the chosen corner and takes no keyboard' { $c.Left -gt $s.Width / 2 -and $c.Top -gt $s.Height / 2 -and -not $c.IsActive }
     $c.Close()
+  }
+  }
+  if ('norwegian' -in $wanted) {
+  if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox') { 'SKIPPED: the Norwegian speech recognition is only tried in the VM' }
+  else {
+    $folder = "$env:LOCALAPPDATA\NeatWindows\speech"; if (Test-Path $folder) { Remove-Item $folder -Recurse }   # of a test that was cut off
+    if (-not (Window)) { Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait; WaitFor { Window } | Out-Null }
+    Provider 'claude' 'Claude Code'; Press 'New chat'
+    Configure { param($c) $c.assistant.voiceKeys = @('F21'); $c.assistant.captions = @{ on = $true; stay = 3; messages = 3 }; $c.assistant | Add-Member speech 'norwegian' -Force }
+    Start-Sleep -Milliseconds 1500
+    (Window).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+    $ended = { $now -and $now -notmatch '^(Getting ready|Listening|Writing)' }
+    Voice-Key; Watch $ended
+    Check 'without its files it says so, and Windows does not take over' { $seen[-1] -match 'not downloaded' }
+
+    Start-Process $exe -ArgumentList "`"$cfg`" --settings" -Wait
+    $set = { Window 'NeatWindows settings' }; Check 'the settings open' { & $set }
+    (Named 'AI assistant' (& $set) ListItem).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $state = { (& $set).FindFirst($all, (New-Object $P $A::AutomationIdProperty, 'norwegian state')).Current.Name }
+    Check 'the settings say it too' { (& $state) -like 'Not downloaded yet*' }
+    $t = [Diagnostics.Stopwatch]::StartNew(); Press 'Norwegian' (& $set)
+    Check 'the download shows how far it is' { (& $state) -match '^Downloading: \d+ %' }
+    WaitFor { (& $state) -notmatch '^Downloading' } 400000 | Out-Null; "      after $([int]$t.Elapsed.TotalSeconds) s: $(& $state)"
+    Check 'the Norwegian speech recognition is downloaded and chosen' { (& $state) -eq 'Downloaded and in use.' -and (Config).assistant.speech -eq 'norwegian' }
+    Shot 'norwegian' 'NeatWindows settings'
+
+    Voice-Key; Watch $ended
+    Check 'without a microphone that works it says so' { $seen[-1] -match 'could not listen|no sound at all|Nothing was heard' }   # the last if the VM has one that is silent
+    # A voice of Windows. English, because the VM has no Norwegian one: it is written down in Norwegian all the same.
+    Add-Type -AssemblyName System.Speech; $s = New-Object Speech.Synthesis.SpeechSynthesizer
+    $s.SetOutputToWaveFile("$work\hears.wav", (New-Object Speech.AudioFormat.SpeechAudioFormatInfo 16000, 'Sixteen', 'Mono')); $s.Speak('What time is it?'); $s.Dispose()
+    $t.Restart(); Voice-Key; Watch { (Told) -match 'klokk|tid' -and -not (Window 'NeatWindows captions') } 90000
+    Check "what is said is written down in Norwegian and sent ($(Told), $([int]$t.Elapsed.TotalSeconds) s)" { (Told) -match '^[^?]*(klokk|tid)[^?]*\?$' }   # once
+    Check 'it shows when the microphone is off again' { $seen -match '^Listening' -and $seen -match '^Writing it down' }
+    $helpers = { @(Get-CimInstance Win32_Process -Filter "Name='NeatWindows-test.exe'" | Where-Object CommandLine -match 'speech-engine') }
+    Check 'in a program of its own' { @(& $helpers).Count -eq 1 }; "      with$((& $helpers).CommandLine -replace '.*speech-engine', '')"
+    Voice-Key; WaitFor { (Small) -match '^Writing' } 20000 | Out-Null; Remove-Item "$work\claude.said"; Voice-Key; Start-Sleep 6
+    Check 'the keys also stop it while it writes' { -not (Told) -and -not (Window 'NeatWindows captions') }
+
+    Press 'Norwegian' (& $set)
+    Check 'it can be removed again' { -not (Test-Path $folder) -and -not (Config).assistant.speech -and @(& $helpers).Count -eq 0 }
   }
   }
   Check 'nothing went wrong in the program' { -not (Test-Path "$cfg.errors.log") -and -not $app.HasExited }

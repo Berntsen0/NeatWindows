@@ -97,7 +97,7 @@ Then open it as a widget, with a hotkey, from the menu of the icon by the clock,
 | Press | While | Does |
 | --- | --- | --- |
 | Voice keys | nothing happens | Listens |
-| Voice keys | it listens | Stops listening |
+| Voice keys | it listens or writes down what you said | Stops that, and nothing is sent |
 | Voice keys | it works or talks | Listens to something new, and does that instead |
 | Esc twice within a second | always | Stops everything |
 
@@ -105,7 +105,11 @@ Then open it as a widget, with a hotkey, from the menu of the icon by the clock,
 
 **Voices.** Choose one of Windows, or download ten natural ones (154 MB, once). They are the free [Supertonic 3](https://github.com/supertone-inc/supertonic), run on your PC, and speak English, Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. For other languages a voice of Windows is used. They need about 350 MB of memory while you talk, and let go of it three minutes later.
 
-**Listening** is done by Windows: turn on online speech recognition in its privacy settings for the best result. Which languages work depends on the speech languages installed in Windows. In the chat, what you say is written in the box and waits for Enter, unless **Send what I say** is on.
+**Listening** is done by Windows at first: turn on online speech recognition in its privacy settings for the best result. Which languages work depends on the speech languages installed in Windows.
+
+**Speaking Norwegian** works without any of that. Under **What you say**, download **Norwegian** (603 MB, once). It is [Whisper as the National Library of Norway trained it](https://huggingface.co/NbAiLab/nb-whisper-medium), and it runs on your PC, so the sound is not sent anywhere. After you stop talking the words are there in less than a second with a good graphics card, and in a few seconds without one. The very first time can take half a minute. English is understood too, but written down in Norwegian. Names are written as they sound, which your AI is told. A video that plays in the room does no harm if it is clearly quieter than you. It needs about 1 GB of memory while you talk, and lets go of it three minutes later.
+
+In the chat, what you say is written in the box and waits for Enter, unless **Send what I say** is on.
 
 **How it answers** is in a text file, [AGENTS.md](assistant/AGENTS.md): short, simple things at once, and what it has to ask first. **Edit** in the settings makes your own copy of it, **Standard** goes back. **Thinking** set to **Quick** gives answers sooner.
 

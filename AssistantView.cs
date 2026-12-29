@@ -226,7 +226,7 @@ namespace NeatWindows
             hint.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
             setUp.Visibility = none && problem != null ? Visibility.Visible : Visibility.Collapsed;
             prompt.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            string say = listener != null ? open ? "Listening..." : "Getting ready to listen..." : C.Owner.Voice.Talking ? "Talking..." : Chat.Busy ? "Working..." : heard;
+            string say = listener != null ? writing ? "Writing it down..." : open ? "Listening..." : "Getting ready to listen..." : C.Owner.Voice.Talking ? "Talking..." : Chat.Busy ? "Working..." : heard;
             if (state.Text != say) state.Text = say;
             state.Visibility = say.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             bool stop = (Chat.Busy || C.Owner.Voice.Talking) && Box.Text.Trim().Length == 0;   // else it is told something new
@@ -244,6 +244,7 @@ namespace NeatWindows
 
         string heard = "";             // why nothing was heard
         bool open;                     // the microphone is
+        bool writing;                  // it no longer is, but what was said is not written down yet
         string spoken;                 // the language of what is in the box, or null if it was typed
 
         // Starts to listen, or stops and keeps what was heard.
@@ -254,7 +255,7 @@ namespace NeatWindows
             C.Owner.Voice.Prepare();
             before = Box.Text.Trim().Length == 0 ? "" : Box.Text.TrimEnd() + " ";
             heard = "";
-            Listener mine = listener = new Listener();
+            Listener mine = listener = new Listener(C.Owner.Config.assistant.speech);
             mine.Heard += text => { if (listener == mine) Put(text); };
             mine.Ended += (text, problem) =>
             {
@@ -267,9 +268,10 @@ namespace NeatWindows
                 if (text.Length > 0 && C.Owner.Config.assistant.sendSpoken) Send();
                 ShowState();
             };
-            open = false;
+            open = writing = false;
             if (C.Owner.Voice.Talking) C.Owner.Voice.Hush();
             mine.Started += () => { if (listener == mine) { open = true; C.Owner.Voice.Listening(this, true); ShowState(); } };
+            mine.Closed += () => { if (listener == mine) { writing = true; C.Owner.Voice.Writing(); ShowState(); } };
             mine.Start();
             Box.Focus();
             ShowState();

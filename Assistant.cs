@@ -32,6 +32,7 @@ namespace NeatWindows
         public bool sendSpoken { get; set; }                       // sends what was said in the chat without waiting for Enter
         public bool speakAnswers { get; set; }                     // reads the answer to a spoken question aloud
         public bool keepListening { get; set; }                    // listens again after each answer
+        public string speech { get; set; }                         // who writes down what is said: empty for Windows, or norwegian
         public string voice { get; set; }                          // empty: of Windows, in the language of the question. Or "natural:F1", or the ID of one of Windows
         public double voiceSpeed { get; set; }                     // 1 is normal
         public int voiceVolume { get; set; }                       // percent
@@ -62,6 +63,7 @@ namespace NeatWindows
             }
             hotkeyDoes = null;
             hotkey = null;
+            speech = Look.OneOf(new[] { "", "norwegian" }, speech);
             voice = voice ?? "";
             voiceSpeed = voiceSpeed <= 0 ? 1 : Math.Max(0.7, Math.Min(1.6, voiceSpeed));
             voiceVolume = Math.Max(0, Math.Min(100, voiceVolume));
@@ -266,7 +268,8 @@ namespace NeatWindows
 
         public const string StoppedText = "Stopped";
         // Not shown, but the AI has to know.
-        const string Aloud = "\n\n(I said this aloud, so a word can have been misheard, and your answer is read aloud. Answer in one or two short sentences as you would say them, without lists, paths, links or code, unless I ask for them. Use the language of my own words above, not of this note.)";
+        const string Heard = "\n\n(I said this aloud, so a word can have been misheard, and a name can be written as it sounds, such as Krom for Chrome. Use the language of my own words above, not of this note.";
+        const string Aloud = " Your answer is read aloud. Answer in one or two short sentences as you would say them, without lists, paths, links or code, unless I ask for them.";
 
         public Chat(Func<AssistantOptions> options) { this.options = options; }
 
@@ -312,7 +315,7 @@ namespace NeatWindows
             Lines.Add(new ChatLine { Kind = ChatKind.User, Text = text });
             Question++;
             Spoken = spoken;
-            var t = new Turn { Said = spoken != null && o.speakAnswers ? text + Aloud : text, About = about, Effort = o.effort == "quick" ? "low" : o.effort == "thorough" ? "high" : "", Model = o.Model, Full = o.fullAccess, Provider = p, Path = path, Address = p.Id == "other" ? o.address : p.Address };
+            var t = new Turn { Said = spoken == null ? text : text + Heard + (o.speakAnswers ? Aloud : "") + ")", About = about, Effort = o.effort == "quick" ? "low" : o.effort == "thorough" ? "high" : "", Model = o.Model, Full = o.fullAccess, Provider = p, Path = path, Address = p.Id == "other" ? o.address : p.Address };
             t.Words = s => Came(t, ChatKind.Reply, s);
             t.Step = s => Came(t, ChatKind.Step, s);
             t.Pause = () => { lock (gate) pause = true; };

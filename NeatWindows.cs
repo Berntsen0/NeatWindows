@@ -887,6 +887,7 @@ namespace NeatWindows
             typing.Dispose();
             talk.Close();
             voice.Close();
+            SpeechEngine.Shared.Close();   // it would hold on to the program's file, which an update replaces
             chat.Close();
             if (chatKeys != null) chatKeys.Dispose();
             if (voiceKeys != null) voiceKeys.Dispose();
@@ -1817,6 +1818,12 @@ namespace NeatWindows
             if (args.Length == 1 && args[0] == "--voice-engine")
             {
                 VoiceEngine.Run();
+                return;
+            }
+            // Run by SpeechEngine: only writes down what it is given as sound.
+            if (args.Length == 2 && args[0] == "--speech-engine")
+            {
+                SpeechEngine.Run(args[1] == "gpu");
                 return;
             }
             // Run as administrator by DesktopFiles.Ask.

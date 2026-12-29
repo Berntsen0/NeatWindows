@@ -389,9 +389,10 @@ namespace NeatWindows
             Delete(Path.Combine(data, "ai.keys"));
             Delete(Path.Combine(data, "AGENTS.md"));
             Delete(Path.Combine(data, "AGENTS.old.md"));
-            try { VoicePack.Remove(); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            foreach (Pack pack in new[] { VoicePack.Files, SpeechPack.Files })
+                try { pack.Remove(); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             DeleteIn(Path.Combine(data, "agents"), "*.txt");
             RemoveEmpty(Path.Combine(data, "agents"));
             RemoveEmpty(data);

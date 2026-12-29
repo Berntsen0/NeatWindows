@@ -30,6 +30,7 @@ namespace NeatWindows
         Captions captions;
         bool on;                       // from the keys until the last answer is done
         bool open;                     // the microphone is
+        bool writing;                  // it no longer is, but what was said is not written down yet
         bool wasDown;
         bool between;                  // what was heard is being handed over
         long pressedAt = -Twice;
@@ -67,11 +68,12 @@ namespace NeatWindows
                 escape.Start();
             }
             heard = problem = "";
-            open = false;
+            open = writing = false;
             owner.Voice.Prepare();
-            Listener mine = listener = new Listener();
+            Listener mine = listener = new Listener(owner.Config.assistant.speech);
             mine.Started += () => { if (listener == mine) { open = true; owner.Voice.Listening(this, true); } };
             mine.Heard += text => { if (listener == mine) { heard = text; Show(); } };
+            mine.Closed += () => { if (listener == mine) { writing = true; owner.Voice.Writing(); Show(); } };
             mine.Ended += (text, wrong) =>
             {
                 if (listener != mine) return;
@@ -169,7 +171,7 @@ namespace NeatWindows
             if (!on && captions == null) return;
             if (!Options.on) { if (captions != null) captions.Close(); return; }
             if (on) Make();
-            string state = listener != null ? open ? "Listening" : "Getting ready to listen" : owner.Voice.Talking ? "Talking" : owner.Chat.Busy || on && owner.Voice.Reads ? "Working" : "";
+            string state = listener != null ? writing ? "Writing it down" : open ? "Listening" : "Getting ready to listen" : owner.Voice.Talking ? "Talking" : owner.Chat.Busy || on && owner.Voice.Reads ? "Working" : "";
             captions.Set(owner.Chat.Lines, heard, state, problem, Options);
             if (on) captions.Stay();
         }
@@ -283,7 +285,7 @@ namespace NeatWindows
                 row.Children.Add(new Ellipse
                 {
                     Width = 6, Height = 6, Margin = new Thickness(0, 1, 6, 0), VerticalAlignment = VerticalAlignment.Center,
-                    Fill = state == "Talking" ? Theme.Frozen(Glow.Speaks) : state == "Working" ? Theme.Frozen(Color.FromRgb(230, 180, 80)) : Theme.Accent(null)
+                    Fill = state == "Talking" ? Theme.Frozen(Glow.Speaks) : state == "Working" || state == "Writing it down" ? Theme.Frozen(Color.FromRgb(230, 180, 80)) : Theme.Accent(null)
                 });
                 TextBlock what = Line(state, 0.6);
                 what.FontSize = Math.Max(9, o.font - 2);

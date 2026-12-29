@@ -53,6 +53,7 @@ namespace NeatWindows
         int done;                      // the question whose answer is complete here, or was not wanted
         volatile bool hears;
         bool talking;
+        bool writes;                   // the one that listened now writes down what it heard
 
         public Voice(Chat chat, Func<AssistantOptions> options)
         {
@@ -73,6 +74,14 @@ namespace NeatWindows
         {
             if (on) { if (talking) Hush(); listeners.Add(who); } else listeners.Remove(who);
             hears = listeners.Count > 0;
+            writes = false;
+            Show();
+        }
+
+        // The microphone is off already, but an answer still waits: what was said may be about something else.
+        public void Writing()
+        {
+            writes = true;
             Show();
         }
 
@@ -116,7 +125,7 @@ namespace NeatWindows
 
         void Show()
         {
-            glow.Show(!options().glow ? VoiceState.Quiet : hears ? VoiceState.Listening : talking ? VoiceState.Talking : VoiceState.Quiet);
+            glow.Show(!options().glow ? VoiceState.Quiet : hears && !writes ? VoiceState.Listening : talking ? VoiceState.Talking : VoiceState.Quiet);
             if (Changed != null) Changed();
         }
 
