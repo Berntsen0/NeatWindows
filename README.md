@@ -3,7 +3,7 @@
 NeatWindows tidies the Windows desktop. It puts your desktop icons in folders that stay out of sight until you ask for them.
 
 - **Folders** that appear when you hold a hotkey or double-click the empty desktop. Drop icons on a folder to put them away, and drag them out to take them back.
-- **Search:** while the folders show, just type. It finds what is in any folder, and your installed apps. Start with `!` to search almost all files on the PC: `!invoice`.
+- **Search:** while the folders show, just type. It finds what is in any folder, and your installed apps. Start with `!` to search almost all files on the PC: `!invoice`. `!e:\ invoice` looks on one drive or in one folder, and `!invoice\` finds only folders.
 - **Widgets:** clocks, notes, weather, system load, Spotify, Discord and more. See [WIDGETS.md](WIDGETS.md).
 - **A clear or blurred taskbar**, and a Start menu of its own if you want one.
 - **Small dots** instead of notification banners. See [NOTIFICATIONS.md](NOTIFICATIONS.md).

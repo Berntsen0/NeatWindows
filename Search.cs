@@ -265,11 +265,12 @@ namespace NeatWindows
         void FillFiles()
         {
             // What was found for the text before stays until there is something new. Else the list flickers with each key.
-            if (WantedFile.Length == 0 || shown == null)
+            bool nothing = new FileIndex.Wish(WantedFile).Words.Length == 0;
+            if (nothing || shown == null)
             {
                 shown = null;
                 rows.Clear();
-                rows.Add(new StartRow { Name = WantedFile.Length == 0 ? "Type part of the name of any file or folder" : "Searching..." });
+                rows.Add(new StartRow { Name = nothing ? "Type part of a name.   name\\  finds only folders,   e:\\ name  looks on one drive" : "Searching..." });
                 SetHeight();
             }
             AskFiles();   // also without a name: then the drives are read meanwhile
@@ -285,7 +286,7 @@ namespace NeatWindows
                 // An error on this thread would end the program and leave its files hidden.
                 try { found = FileIndex.Find(wanted, () => mine != asked); }
                 catch (Exception) { }
-                if (found != null) Dispatcher.BeginInvoke(new Action(() => { if (mine == asked && !closing && wanted.Length > 0) ShowFiles(wanted, found); }));
+                if (found != null) Dispatcher.BeginInvoke(new Action(() => { if (mine == asked && !closing && new FileIndex.Wish(wanted).Words.Length > 0) ShowFiles(wanted, found); }));
             });
         }
 

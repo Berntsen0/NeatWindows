@@ -208,12 +208,63 @@ namespace NeatWindows
             return all;
         }
 
+        // What was typed: words of the name, and what narrows the search down.
+        public class Wish
+        {
+            public string[] Words;
+            public string Under;               // only in this drive or folder: E:\ or E:\Photos\2. Null for everywhere
+            public bool Folders;               // only folders
+
+            // e:\ or e:\photos looks only there, in quotes if it has spaces. A \ after a word finds only folders.
+            public Wish(string typed)
+            {
+                var words = new List<string>();
+                var word = new StringBuilder();
+                bool quoted = false;
+                foreach (char c in typed.Replace('/', '\\') + " ")
+                {
+                    if (c == '"') { quoted = !quoted; continue; }
+                    if (c != ' ' || quoted) { word.Append(c); continue; }
+                    Take(word.ToString(), words);
+                    word.Clear();
+                }
+                Take(word.ToString().Trim(), words);   // a quote that was not closed yet
+                Words = words.ToArray();
+            }
+
+            void Take(string word, List<string> words)
+            {
+                if (word.Length > 1 && word[1] == ':' && char.IsLetter(word[0]))
+                {
+                    Under = word.Length == 2 ? word + "\\" : word;
+                    return;
+                }
+                if (word.EndsWith("\\")) Folders = true;
+                word = word.Trim('\\', '*');   // *.pdf is .pdf
+                if (word.Length > 0) words.Add(new string(word.Select(c => plain[c]).ToArray()));
+            }
+
+            public bool On(string root) { return Under == null || Under.StartsWith(root, StringComparison.OrdinalIgnoreCase); }
+        }
+
+        // Is it the folder, or somewhere in it? Path is the names from the drive down. Of the last one the start is enough,
+        // unless a \ came after it: so it already works while it is typed.
+        static bool IsIn(Place place, string[] path, bool closed)
+        {
+            if (place.Depth < path.Length) return false;
+            while (place.Depth > path.Length) place = place.Parent;
+            for (int i = path.Length - 1; i >= 0; i--, place = place.Parent)
+                if (closed || i < path.Length - 1 ? !Is(place.Name, path[i]) : !place.Name.StartsWith(path[i], StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+
         // The best files and folders whose name fits. Takes a moment, so not on the window thread. Null if it was given up.
         public static Result Find(string wanted, Func<bool> givenUp)
         {
             var places = new List<Place[]>();
             var result = new Result();
-            foreach (Drive d in Drives())
+            var wish = new Wish(wanted);
+            foreach (Drive d in Drives().Where(d => wish.On(d.Root)))
             {
                 Place[] all = d.All;
                 if (all == null)
@@ -224,27 +275,37 @@ namespace NeatWindows
                 }
                 places.Add(all);
             }
-            result.Files = Best(places, wanted, givenUp);
+            result.Files = Best(places, wish, givenUp);
             return result.Files == null ? null : result;
         }
 
-        static List<StartApp> Best(List<Place[]> places, string wanted, Func<bool> givenUp)
+        static List<StartApp> Best(List<Place[]> places, Wish wish, Func<bool> givenUp)
         {
-            string whole = new string(wanted.Trim().Select(c => plain[c]).ToArray());
-            string[] words = whole.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            string[] words = wish.Words;
+            string whole = string.Join(" ", words);
             var hits = new List<Hit>();
             if (words.Length == 0) return new List<StartApp>();
             long limit = long.MaxValue;
             foreach (Place[] some in places)
+            {
+                if (some.Length == 0) continue;
+                Place root = some[0];
+                while (root.Parent != null) root = root.Parent;
+                if (!wish.On(root.Name)) continue;
+                string[] path = wish.Under == null ? new string[0]
+                    : wish.Under.Substring(root.Name.Length).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+                bool closed = wish.Under != null && wish.Under.EndsWith("\\");
                 for (int n = 0; n < some.Length; n++)
                 {
                     if ((n & 1023) == 0 && givenUp()) return null;
                     Place place = some[n];
+                    if (path.Length > 0 && !IsIn(place, path, closed)) continue;
                     string names = place.Names;
                     for (int start = 0, end; start < names.Length; start = end + 1)
                     {
                         end = start;
                         while (names[end] != '\\' && names[end] != '|') end++;
+                        if (wish.Folders && names[end] != '\\') continue;
                         int rank = Rank(names, start, end, whole, words);
                         if (rank < 0) continue;
                         // Then the shorter name, and the one that is less deep.
@@ -256,6 +317,7 @@ namespace NeatWindows
                         limit = hits[Most - 1].Order;
                     }
                 }
+            }
             return hits.Select(h => new { h.Order, App = Make(h) }).OrderBy(h => h.Order).ThenBy(h => h.App.Path, StringComparer.OrdinalIgnoreCase)
                 .Take(Most).Select(h => h.App).ToList();
         }

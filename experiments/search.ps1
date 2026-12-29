@@ -66,16 +66,24 @@ $index = $program.GetType('NeatWindows.FileIndex'); $driveType = $index.GetNeste
 $drive = [Activator]::CreateInstance($driveType, $true); $driveType.GetField('Root', $inside).SetValue($drive, "$tree\")
 $index.GetMethod('Read', $inside).Invoke($null, @($drive)) | Out-Null
 $places = [Activator]::CreateInstance([Collections.Generic.List``1].MakeGenericType($placeType.MakeArrayType())); $places.Add($driveType.GetField('All', $inside).GetValue($drive))
-function Look-Up($wanted) { $r = $index.GetMethod('Best', $inside).Invoke($null, @($places, $wanted, [Func[bool]]{ $false })); @($r | ForEach-Object { $_.GetType().GetField('Path', $inside).GetValue($_).Substring($tree.Length + 1) }) }
+$wish = $index.GetNestedType('Wish', $inside)
+function Look-Up($wanted) { $wanted = [Activator]::CreateInstance($wish, @($wanted)); $r = $index.GetMethod('Best', $inside).Invoke($null, @($places, $wanted, [Func[bool]]{ $false })); @($r | ForEach-Object { $_.GetType().GetField('Path', $inside).GetValue($_).Substring($tree.Length + 1) }) }
 $wrong = @(
   $is = (Look-Up 'ZEBRA') -join ', '; $want = "Zebra, zebra.txt, Z$([char]0xC9)BRA list.txt, my zebra.txt, deep\$('a' * 120)\$('b' * 120)\far zebra.txt, hidden zebra.txt, AppData\zebra.log, xzebra.txt"
   if ($is -ne $want) { "'ZEBRA' finds $is" }
   $is = (Look-Up 'txt striped') -join ', '; if ($is -ne 'big striped.txt') { "'txt striped' finds $is" }
   $is = (Look-Up 'loop') -join ', '; if ($is -ne 'loop') { "'loop' finds $is" }
+  $far = "deep\$('a' * 120)\$('b' * 120)\far zebra.txt"
+  foreach ($c in @(
+      @('zebra\', 'Zebra'), @('\ zebra', 'Zebra'), @('*.log', 'AppData\zebra.log'), @("$tree\deep\ zebra", $far), @("zebra $tree\DEE", $far), @("$tree\dee\ zebra", ''),
+      @("$tree\deep\ zebra\", ''), @("`"$tree\deep\`" zebra", $far), @("`"far z`"", $far), @('b: zebra', ''), @("$tree\ zebra\", 'Zebra'), @("$tree\deep\", ''))) {
+    $is = (Look-Up $c[0]) -join ', '; if ($is -ne $c[1]) { "'$($c[0])' finds '$is'" } }
   if (@(Look-Up 'zqxzqx').Count -or @(Look-Up ' ').Count) { 'what is not there is found' })
-'{0}  all files are read once and found, the best first: hidden, with accents, in long paths{1}' -f $(if ($wrong) { $script:failed++; 'FAIL' } else { 'ok  ' }), $(if ($wrong) { ": $($wrong -join '; ')" })
+'{0}  all files are read once and found, the best first: hidden, with accents, in long paths, in one folder, only folders{1}' -f $(if ($wrong) { $script:failed++; 'FAIL' } else { 'ok  ' }), $(if ($wrong) { ": $($wrong -join '; ')" })
 cmd /c rmdir "$tree\loop"; [IO.Directory]::Delete("\\?\$tree", $true)
 
+# Its settings window keeps its folders on screen, and then it takes what is typed.
+foreach ($p in Get-Process NeatWindows -ErrorAction Ignore) { if ($p.MainWindowTitle -eq 'NeatWindows settings') { "SKIPPED: the settings of this PC's own NeatWindows are open"; exit 2 } }
 if (-not (Wait-Idle 6 50)) { 'SKIPPED: the PC is in use'; exit 2 }
 $work = Join-Path $env:TEMP 'neatwindows-search'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
@@ -199,6 +207,14 @@ try {
   Check 'Enter opens it, in its own folder' { (Get-Content "$work\far\ran.txt").Trim() -eq "$work\far" }
   Check 'and the search closes' { -not (Open) }
   $t.Restart(); while (-not (Test-DesktopFront) -and $t.ElapsedMilliseconds -lt 3000) { Start-Sleep -Milliseconds 100 }   # the console it opened
+  $drive, $other = $work.Substring(0, 2), 'b:'
+  Start-Process $exe -ArgumentList "`"$cfg`" --search !$drive\ nwquokka two" -Wait
+  Check '!c:\ looks on that drive' { "$(Found)" -eq 'nwquokka two.txt' } 90000
+  Close-Search
+  Start-Process $exe -ArgumentList "`"$cfg`" --search !$other\ nwquokka two" -Wait
+  Check 'and not on another' { "$(Found)" -eq 'Nothing found' }; Close-Search
+  Start-Process $exe -ArgumentList "`"$cfg`" --search !$work\ far\ " -Wait
+  Check 'a \ after the name finds only folders, here in one folder' { "$(Found)" -eq 'far' } 90000; Shot 'filters'; Close-Search
   Start-Process $exe -ArgumentList "`"$cfg`" --search !zqxzqxzqx" -Wait
   Check 'what is nowhere on the PC is said' { "$(Found)" -eq 'Nothing found' } 90000
   if ([In]::SearchFront($app.Id)) { foreach ($n in 1..12) { [In]::Tap(8) }; [In]::Type('zebra', 0) }
