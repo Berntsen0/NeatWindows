@@ -1,8 +1,8 @@
 # The AI assistant with pretend programs and a pretend server: its window, settings page, hotkey, answers, steps, errors,
 # stopping, going on with a conversation, and full access. No real AI is asked and nothing is sent to the internet.
-# -part runs only some of it: page (the settings), chat (Claude Code), programs (the others), api, keys, widget, voice (only in the VM). They do not need each other.
+# -part runs only some of it: page (the settings), chat (Claude Code), programs (the others), api, keys, widget, voice and talk (only in the VM; voice downloads the natural voices, 154 MB). They do not need each other.
 param([string]$part = 'all')
-$parts = 'page', 'chat', 'programs', 'api', 'keys', 'widget', 'voice'
+$parts = 'page', 'chat', 'programs', 'api', 'keys', 'widget', 'voice', 'talk'
 $wanted = if ($part -eq 'all') { $parts } else { @($part -split '[, ]+' | Where-Object { $_ }) }
 foreach ($p in $wanted) { if ($p -notin $parts) { "unknown part '$p'; use: $($parts -join ', ')"; exit 1 } }
 $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -56,14 +56,18 @@ $id = "session-$kind-1"; $nice = 'Hei ' + [char]0xE5 + [char]0xF8 + [char]0x20AC
 if ($said -match 'BROKEN') { [Console]::Error.WriteLine('it broke on purpose'); exit 3 }
 switch ($kind) {
   'claude' {
+    # What it was told in a file, which is gone after the answer.
+    if ([IO.File]::ReadAllText("$PSScriptRoot\claude.args") -match '--append-system-prompt-file "([^"]+)"') { Copy-Item -LiteralPath $Matches[1] "$PSScriptRoot\claude.about" -Force }
     Say @{ type='system'; subtype='init'; session_id=$id; model='pretend-claude' }
+    if ($said -match 'SLOW|BRIEF') { Say @{ type='stream_event'; event=@{ type='content_block_start'; content_block=@{ type='text' } } }; Say @{ type='stream_event'; event=@{ type='content_block_delta'; delta=@{ type='text_delta'; text='I will look at that first. It takes a moment.' } } } }
+    if ($said -match 'BRIEF') { Start-Sleep 6 }
     if ($said -match 'SLOW') { Say @{ type='assistant'; message=@{ content=@(@{ type='tool_use'; name='Bash'; input=@{ command='wait' } }) } }; Set-Content "$PSScriptRoot\slow.pid" $PID; Start-Sleep 60 }
     if ($said -match 'REFUSED') { Say @{ type='result'; subtype='success'; is_error=$true; result='Not logged in'; session_id=$id }; exit 1 }
     Say @{ type='stream_event'; event=@{ type='content_block_start'; content_block=@{ type='text' } } }
     foreach ($w in 'Hei ', $nice.Substring(4)) { Say @{ type='stream_event'; event=@{ type='content_block_delta'; delta=@{ type='text_delta'; text=$w } } } }
     Say @{ type='assistant'; message=@{ content=@(@{ type='text'; text=$nice }, @{ type='tool_use'; name='Bash'; input=@{ command="echo  one`ntwo" } }) } }
     Say @{ type='stream_event'; event=@{ type='content_block_start'; content_block=@{ type='text' } } }
-    Say @{ type='stream_event'; event=@{ type='content_block_delta'; delta=@{ type='text_delta'; text='Done.' } } }
+    Say @{ type='stream_event'; event=@{ type='content_block_delta'; delta=@{ type='text_delta'; text=$(if ($said -match 'ASKS') { 'Shall I?' } else { 'Done.' }) } } }
     Say @{ type='result'; subtype='success'; is_error=$false; result='Done.'; session_id=$id }
     # Something it opened for the user holds on to its output and goes on.
     if ($said -match 'OPENS') { $p = Start-Process ping.exe '-n 25 127.0.0.1' -NoNewWindow -PassThru; Set-Content "$PSScriptRoot\opened.pid" $p.Id; Start-Sleep 60 }
@@ -126,6 +130,7 @@ $server = Start-Job -ArgumentList $port, $work, $made {
 
 [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); holdMs=0; visibleSeconds=1; folders=@()
   assistant=@{ provider=''; paths=$paths; models=@{ other='pretend-a'; claude='haiku' }; address="http://localhost:$port/v1"; fullAccess=$false; hotkeyDoes='off'; hotkey=@() } } | ConvertTo-Json -Depth 5))
+$env:NEATWINDOWS_TEST_SAYS = "$work\says.txt"   # while this file is there, its lines are what is heard
 $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
 try {
   Start-Sleep -Milliseconds 1200
@@ -167,6 +172,8 @@ try {
   Check 'what it did is between, on one line' { (Texts 'Step') -contains 'Bash: echo one two' }
   Check 'it got the message as it was typed' { (Said-To claude) -eq "Hallo $aao" }
   Check 'without full access it may only look' { (Args-Of claude) -match 'dontAsk' -and (Args-Of claude) -notmatch 'bypassPermissions' }
+  Check 'it is told how to behave, in a file that is gone afterwards' { $about = [IO.File]::ReadAllText("$work\claude.about"); $about -match 'NeatWindows' -and $about -match '# Ask first' -and (Args-Of claude) -match '-file "([^"]+)"' -and -not (Test-Path -LiteralPath $Matches[1]) }
+  Check 'and to answer quickly' { (Args-Of claude) -match '--effort low' }
   Check 'it gets the chosen model, and no conversation yet' { (Args-Of claude) -match '--model (haiku|sonnet)' -and (Args-Of claude) -notmatch '--resume' }
   Check 'and it can be asked again' { Ready }
   Shot 'chat'
@@ -181,6 +188,10 @@ try {
   Press 'Stop'
   Check 'and can be stopped' { (Texts 'Step') -contains 'Stopped' -and (Ready) }
   Check 'with all it had started' { -not (Get-Process -Id (Get-Content "$work\slow.pid") -ErrorAction Ignore) }
+  Remove-Item "$work\slow.pid"; Ask 'SLOW'; WaitFor { Test-Path "$work\slow.pid" } | Out-Null
+  Ask 'Instead this'
+  Check 'told something new while it works, it stops and does that' { (Said-To claude) -eq 'Instead this' -and (Args-Of claude) -match '--resume' -and @(Texts 'You')[-1] -eq 'Instead this' -and @(Texts 'Assistant')[-1] -eq 'Done.' -and (Ready) }
+  Check 'and what it did before has ended' { -not (Get-Process -Id (Get-Content "$work\slow.pid") -ErrorAction Ignore) }
   $before = @(Texts 'Assistant').Count; $t = [Diagnostics.Stopwatch]::StartNew()
   Ask 'OPENS'
   Check 'an answer is complete though something it opened goes on' { (Texts 'Assistant').Count -gt $before -and (Test-Path "$work\opened.pid") -and (Ready) }
@@ -255,7 +266,7 @@ try {
   # The hotkey: Ctrl+Alt+F23.
   Provider 'claude' 'Claude Code'; Ask 'Without'; Check 'it answers' { Ready }
   Configure { param($c) $c.assistant.hotkeyDoes = 'chat'; $c.assistant.hotkey = @('ControlKey', 'Menu', 'F23') }
-  Start-Sleep -Milliseconds 1500   # nothing shows that the keys were read
+  Check 'the keys of an older version open the chat' { "$((Config).assistant.chatKeys)" -eq 'ControlKey Menu F23' -and -not (Config).assistant.hotkey }
   function Keys-Down { Key 0x11; Key 0x12; Key 0x86; Key 0x86 $true; Key 0x12 $true; Key 0x11 $true }
   Put 'half a question'
   (Window).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
@@ -271,6 +282,30 @@ try {
   Check 'the hotkey brings the chat back to the front' { [Desk]::Front() -like "*'NeatWindows assistant'*" }
   Keys-Down
   Check 'the hotkey closes it again' { -not (Window) }
+  # Keys that Windows cannot watch for us: two of Ctrl, Alt and Shift alone. Not when they are part of something else.
+  function Choose($k) { $before = (Get-Item $cfg).LastWriteTimeUtc; Configure { param($c) $c.assistant.chatKeys = $k }; WaitFor { (Get-Item $cfg).LastWriteTimeUtc -ne $before } | Out-Null; Start-Sleep -Milliseconds 1700 }   # nothing shows that the keys were read
+  Choose @('ControlKey', 'ShiftKey')
+  Key 0x11; Key 0x10; Key 0x86; Key 0x86 $true; Key 0x10 $true; Key 0x11 $true; Start-Sleep -Milliseconds 700
+  Check 'Ctrl + Shift does nothing together with another key' { -not (Window) }
+  Key 0x11; Key 0x10; Key 0x10 $true; Key 0x11 $true
+  Check 'but opens the chat alone' { Window }
+  (Window).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+  Choose @('F22'); Key 0x85; Key 0x85 $true
+  Check 'one key is enough' { Window }
+  (Window).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+  # Choosing them in the settings, by pressing.
+  Start-Process $exe -ArgumentList "`"$cfg`" --settings" -Wait
+  $nav = New-Object Windows.Automation.AndCondition (New-Object $P $A::NameProperty, 'AI assistant'), (New-Object $P $A::ControlTypeProperty, ([Windows.Automation.ControlType]::ListItem))
+  WaitFor { (Window 'NeatWindows settings').FindFirst($all, $nav).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); $true } | Out-Null
+  WaitFor { Named 'Voice keys' (Window 'NeatWindows settings') Button } | Out-Null
+  Press 'Voice keys' (Window 'NeatWindows settings'); Key 0x85; Key 0x85 $true
+  Check 'the same keys for two things are refused, in words' { "$((Config).assistant.voiceKeys)" -eq 'F22' -and (Named 'Another hotkey of NeatWindows has these keys. Choose others.' (Window 'NeatWindows settings')) }
+  Press 'Voice keys' (Window 'NeatWindows settings'); Key 0x10; Key 0x84; Key 0x84 $true; Key 0x10 $true
+  Check 'each has keys of its own' { "$((Config).assistant.voiceKeys)" -eq 'ShiftKey F21' -and "$((Config).assistant.chatKeys)" -eq 'F22' }
+  Shot 'keys' 'NeatWindows settings'
+  Press 'No voice keys' (Window 'NeatWindows settings')
+  Check 'and can be without' { @((Config).assistant.voiceKeys).Count -eq 0 }
+  (Window 'NeatWindows settings').GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
   }
   if ('widget' -in $wanted) {
   if (-not (Window)) { Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait; WaitFor { Window } | Out-Null }
@@ -313,20 +348,100 @@ try {
     & $listens $true; $lit = Glows; & $listens $false
     Check 'a glow is along the four edges while it listens' { $lit -eq 4 }
     Check 'and goes away' { (Glows) -eq 0 }
-    $chat.GetType().GetMethod('Send').Invoke($chat, @('Hallo')) | Out-Null; $voice.GetType().GetMethod('Asked').Invoke($voice, @('en-US'))
+    $chat.GetType().GetMethod('Send').Invoke($chat, @('Hallo', 'en-US')) | Out-Null
     $on = { $voice.GetType().GetProperty('Talking').GetValue($voice) }
     $talked = & $frames 15000 $on; $lit = Glows
     if ($talked) { Start-Sleep -Milliseconds 200; $b = New-Object Drawing.Bitmap ([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width), ([Windows.Forms.Screen]::PrimaryScreen.Bounds.Height); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$work\glow.png") }
     Check 'the answer to a spoken question is read aloud, with the glow' { $talked -and $lit -eq 4 }
     $ended = & $frames 15000 { -not (& $on) }
     Check 'and the glow goes when it is done' { $ended -and (Glows) -eq 0 }
+    Check 'and it knew that its answer is heard' { (Said-To claude) -match '^Hallo[\s\S]*read aloud' }
+
+    # The natural voices: the real download, and each kind of answer.
+    $pack = & $n VoicePack; $get = { param($p) $pack.GetProperty($p).GetValue($null) }; $t = [Diagnostics.Stopwatch]::StartNew()
+    $pack.GetMethod('Download').Invoke($null, @())
+    & $frames 280000 { -not (& $get 'Busy') } | Out-Null
+    "      downloaded in $([int]$t.Elapsed.TotalSeconds) s  $(& $get 'Problem')"
+    Check 'the natural voices are downloaded' { & $get 'Installed' }
+    $engine = [Activator]::CreateInstance((& $n VoiceEngine)); $say = $engine.GetType().GetMethod('Say')
+    foreach ($x in @(0, 'en', 'The update is done.'), @(0, 'en', 'There are 3 new files, and it costs $25.'), @(9, 'da', "Opdateringen er f$([char]0xE6)rdig.")) {
+      $t.Restart(); $wav = $say.Invoke($engine, @([int]$x[0], $x[1], [double]1, $x[2])); $loud = 0; for ($i = 44; $i -lt $wav.Length - 1; $i += 202) { $loud = [Math]::Max($loud, [Math]::Abs([int][BitConverter]::ToInt16($wav, $i))) }
+      Check ("a natural voice speaks: {0:n1} s of sound after {1:n1} s" -f (($wav.Length - 44) / 88200), $t.Elapsed.TotalSeconds) { $wav.Length -gt 60000 -and $loud -gt 2000 }
+    }
+    $helpers = { @(Get-CimInstance Win32_Process -Filter "Name='NeatWindows-test.exe'" | Where-Object CommandLine -match 'voice-engine').Count }
+    Check 'in a program of its own' { (& $helpers) -eq 1 }
+    $engine.GetType().GetMethod('Close').Invoke($engine, @())
+    Check 'that ends with it' { (& $helpers) -eq 0 }
+    $o.voice = 'natural:M2'; $o.voiceVolume = 50; $chat.GetType().GetMethod('Send').Invoke($chat, @('Again', 'en-US')) | Out-Null
+    Check 'an answer is read with it' { (& $frames 20000 $on) -and (& $helpers) -eq 1 }
+    & $frames 15000 { -not (& $on) } | Out-Null; $voice.GetType().GetMethod('Close').Invoke($voice, @())
+
+    $pack.GetMethod('Remove').Invoke($null, @())
+    Check 'the voices can be removed again' { -not (Test-Path "$env:LOCALAPPDATA\NeatWindows\voices") }
     Check 'and what was typed is still there' { (Named 'Ask the assistant' (Window) Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -like 'before*' }
+  }
+  }
+  if ('talk' -in $wanted) {
+  if ((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox') { 'SKIPPED: talking is only tried in the VM' }
+  else {
+    if (-not (Window)) { Start-Process $exe -ArgumentList "`"$cfg`" --assistant" -Wait; WaitFor { Window } | Out-Null }
+    Provider 'claude' 'Claude Code'; Press 'New chat'
+    Configure { param($c) $c.assistant.voiceKeys = @('F21'); $c.assistant.captions = @{ on = $true; stay = 3; messages = 3 } }
+    Check 'the settings are read' { (Config).assistant.captions.width -eq 340 -and (Config).assistant.captions.stay -eq 3 }
+    (Window).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+    function Watch($until, $ms = 25000) { $script:seen = @(); $t = [Diagnostics.Stopwatch]::StartNew(); do { $now = Small; if ($now -and $now -notin $seen) { $script:seen += $now }; Start-Sleep -Milliseconds 40 } while ($t.ElapsedMilliseconds -lt $ms -and -not (& $until)); "      it showed: $($seen -join ' // ')" }
+    # Talking without the chat. There is no microphone, so it says so, in the small window or in a message.
+    function Small { $w = Window 'NeatWindows captions'; if ($w) { @($w.FindAll($all, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name -replace '\s*\n\s*', ' ' }) -join ' / ' } }
+    Start-Process $exe -ArgumentList "`"$cfg`" --talk" -Wait
+    Watch { $now -match 'Nothing was heard|could not listen' }
+    Check 'the small window shows what it does, without the chat' { $seen -match 'isten' -and -not (Window) }
+    Check 'and what went wrong' { $seen[-1] -match 'Nothing was heard|could not listen' }
+    Shot 'captions' 'NeatWindows captions'
+    Check 'and goes away by itself' { WaitFor { -not (Window 'NeatWindows captions') } 12000 }
+
+    # A whole conversation, with pretend speech. The program answers with a question, so it listens again by itself.
+    function Voice-Key { Key 0x84; Key 0x84 $true }
+    function Speak($lines) { [IO.File]::WriteAllLines("$work\says.txt", [string[]]$lines); Voice-Key }
+    function Told { if (Test-Path "$work\claude.said") { ((Said-To claude) -split "`n")[0] } }
+    Speak 'ASKS me', 'And more'
+    Watch { (Told) -eq 'And more' -and -not (Window 'NeatWindows captions') }
+    Check 'what is heard is shown and sent, and the answer read' { $seen -match '^Listening / ASKS me' -and $seen -match '^Working' -and $seen -match '^Talking.*Shall I' }
+    Check 'it listens again after a question, and ends after an answer' { (Told) -eq 'And more' -and [IO.File]::ReadAllText("$work\says.txt") -eq '' -and -not (Window 'NeatWindows captions') }
+    Remove-Item "$work\slow.pid" -ErrorAction Ignore
+    Speak 'SLOW job'; Watch { $seen -match '^Talking' -and $now -match '^Working' }; Speak 'Instead this'
+    Watch { (Told) -eq 'Instead this' -and -not (Window 'NeatWindows captions') }
+    Check 'the new answer is read from its first word' { @($seen -match '^Talking.*Hei').Count -gt 0 }
+    Check 'it can be told something new while it works' { (Told) -eq 'Instead this' -and -not (Get-Process -Id (Get-Content "$work\slow.pid") -ErrorAction Ignore) }
+    Check 'and is quiet at the end' { -not (Window 'NeatWindows captions') }
+    Remove-Item "$work\slow.pid"
+    Speak 'SLOW job'; WaitFor { Test-Path "$work\slow.pid" } | Out-Null
+    Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 1300
+    Check 'Esc once does nothing' { Get-Process -Id (Get-Content "$work\slow.pid") -ErrorAction Stop }
+    Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 150; Key 0x1B; Key 0x1B $true
+    Check 'twice stops everything' { -not (Get-Process -Id (Get-Content "$work\slow.pid") -ErrorAction Ignore) }
+    Speak 'BRIEF ASKS'; Watch { $seen -match '^Talking' -and $now -match '^Working' }; Speak '...'; WaitFor { (Small) -match '^Listening.*Shall I' } 12000 | Out-Null
+    Voice-Key; Watch { $seen -match '^Talking' -and $now -match '^Listening' } 15000
+    Check 'an answer that came while it listened is read afterwards, and its question heard' { @($seen -match '^Talking').Count -gt 0 -and $seen[-1] -match '^Listening' }
+    Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 150; Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 300
+    Speak 'Not heard'; WaitFor { (Small) -match '^Listening' } | Out-Null; Voice-Key; Start-Sleep -Milliseconds 1800
+    Check 'the keys also stop listening' { (Told) -eq 'BRIEF ASKS' }
+    Remove-Item "$work\says.txt"
+
+    # What it shows of a conversation, from the program itself.
+    $code = [Reflection.Assembly]::LoadFrom($exe); $n = { param($t) $code.GetType("NeatWindows.$t") }
+    (& $n Theme).GetMethod('Use').Invoke($null, @([Activator]::CreateInstance((& $n Look)).Check())); $o = [Activator]::CreateInstance((& $n AssistantOptions)).Check()
+    $c = [Activator]::CreateInstance((& $n Captions)); $line = & $n ChatLine; $lines = [Activator]::CreateInstance([Collections.Generic.List``1].MakeGenericType($line))
+    foreach ($x in @('User', 'How much space is left?'), @('Reply', '212 GB of 931 GB are free on C.')) { $l = [Activator]::CreateInstance($line); $line.GetField('Kind').SetValue($l, [Enum]::Parse((& $n ChatKind), $x[0])); $l.Text = $x[1]; $lines.Add($l) }
+    $c.GetType().GetMethod('Set').Invoke($c, @($lines, 'And on', 'Listening', '', $o.captions)); 1..20 | ForEach-Object { [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action] { }, 'Background'); Start-Sleep -Milliseconds 30 }
+    $b = New-Object Drawing.Bitmap 700, 300; $g = [Drawing.Graphics]::FromImage($b); $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $g.CopyFromScreen($s.Right - 700, $s.Bottom - 300, 0, 0, $b.Size); $b.Save("$work\captions2.png")
+    Check 'it lies in the chosen corner and takes no keyboard' { $c.Left -gt $s.Width / 2 -and $c.Top -gt $s.Height / 2 -and -not $c.IsActive }
+    $c.Close()
   }
   }
   Check 'nothing went wrong in the program' { -not (Test-Path "$cfg.errors.log") -and -not $app.HasExited }
 }
 finally {
-  foreach ($k in 0x11, 0x12, 0x86) { Key $k $true }
+  foreach ($k in 0x10, 0x11, 0x12, 0x84, 0x85, 0x86) { Key $k $true }
   if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 20 }
   Stop-App $app
   try { Invoke-WebRequest "http://localhost:$port/stop" -UseBasicParsing | Out-Null } catch { }   # a job that waits for a request cannot be stopped

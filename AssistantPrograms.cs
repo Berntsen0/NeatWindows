@@ -67,7 +67,7 @@ namespace NeatWindows
         // It goes on a command line, so nothing else than what is in the name of a model.
         public static bool GoodName(string name) { return Regex.IsMatch(name, @"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,120}$"); }
 
-        string Arguments(Turn t)
+        string Arguments(Turn t, string aboutFile)
         {
             string model = t.Model.Length == 0 ? "" : " --model " + t.Model;
             bool again = session.Length > 0;
@@ -77,9 +77,9 @@ namespace NeatWindows
                     // Without the user's own rules and hooks, which are for their projects.
                     return "-p --output-format stream-json --include-partial-messages --verbose --setting-sources \"\" --strict-mcp-config"
                         + (t.Full ? " --permission-mode bypassPermissions" : " --permission-mode dontAsk --tools Read,Glob,Grep,WebSearch,WebFetch --allowedTools Read,Glob,Grep,WebSearch,WebFetch")
-                        + " --append-system-prompt \"" + Chat.About(t.Full) + "\"" + model + (again ? " --resume " + session : "");
+                        + " --append-system-prompt-file \"" + aboutFile + "\"" + (t.Effort.Length > 0 ? " --effort " + t.Effort : "") + model + (again ? " --resume " + session : "");
                 case "codex":
-                    return "exec --json --skip-git-repo-check" + (t.Full ? " --dangerously-bypass-approvals-and-sandbox" : " --sandbox read-only") + model
+                    return "exec --json --skip-git-repo-check" + (t.Full ? " --dangerously-bypass-approvals-and-sandbox" : " --sandbox read-only") + (t.Effort.Length > 0 ? " -c model_reasoning_effort=" + t.Effort : "") + model
                         + (again ? " resume " + session + " -" : " -");
                 case "gemini":
                     return "--output-format stream-json --skip-trust --approval-mode " + (t.Full ? "yolo" : "plan") + model + (again ? " --resume " + session : "");
@@ -91,19 +91,36 @@ namespace NeatWindows
 
         string Input(Turn t)
         {
-            // Claude Code is told it in a setting. For the others it comes before the first message.
-            string said = t.Provider.Id == "claude" || session.Length > 0 ? t.Said : Chat.About(t.Full) + "\n\nThe user says:\n" + t.Said;
+            // Claude Code is told it in a file. For the others it comes before the first message.
+            string said = t.Provider.Id == "claude" || session.Length > 0 ? t.Said : t.About + "\n\nThe user says:\n" + t.Said;
             return t.Provider.Id != "antigravity" ? said
                 : new JavaScriptSerializer().Serialize(new Json { { "event", "user" }, { "message", new Json { { "content", said } } } }) + "\n";
         }
 
         public override void Answer(Turn t)
         {
+            // Not on the command line: it is long, and the user can write anything in it.
+            string about = t.Provider.Id == "claude" ? Path.Combine(Path.GetTempPath(), "NeatWindows-" + Guid.NewGuid().ToString("N") + ".md") : null;
+            try
+            {
+                if (about != null) File.WriteAllText(about, t.About, new UTF8Encoding(false));
+                Ask(t, about);
+            }
+            finally
+            {
+                try { if (about != null) File.Delete(about); }
+                catch (IOException) { }   // in the temporary folder, which Windows cleans
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        void Ask(Turn t, string about)
+        {
             string path = Find(t.Provider, t.Path);
             if (path == null) throw new Exception(t.Provider.Name + " was not found on this PC. See Settings > AI assistant.");
             if (t.Model.Length > 0 && !GoodName(t.Model)) throw new Exception("\"" + t.Model + "\" cannot be the name of a model.");
             bool script = !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
-            string arguments = Arguments(t);
+            string arguments = Arguments(t, about);
             var start = script ? new ProcessStartInfo("cmd.exe", "/d /s /c \"\"" + path + "\" " + arguments + "\"") : new ProcessStartInfo(path, arguments);
             start.UseShellExecute = false;
             start.CreateNoWindow = true;

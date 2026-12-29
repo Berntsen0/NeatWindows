@@ -33,12 +33,18 @@ namespace NeatWindows
         int built;               // goes up each time a page is made
         bool quiet;              // set while the code itself changes a control
 
-        // Hotkey recorder. A page has one at most.
-        Func<List<string>> keysNow;
-        Action<List<string>> keysChosen;
-        Button recorder;
-        TextBlock hotkeyNote;
-        bool recording;
+        // A row where a hotkey is chosen, by pressing it.
+        class Recorder
+        {
+            public Button Button;
+            public TextBlock Note;
+            public Func<List<string>> Now;
+            public Action<List<string>> Chosen;
+            public Func<string> Problem;   // of the assistant's: what is to know about these keys. Null for the one that shows the folders
+        }
+
+        readonly List<Recorder> recorders = new List<Recorder>();   // on this page
+        Recorder recording;                                         // the one that waits for keys, or null
         readonly List<int> pressed = new List<int>();
         readonly HashSet<int> down = new HashSet<int>();
 
@@ -97,6 +103,8 @@ namespace NeatWindows
 
             PreviewKeyDown += RecordDown;
             PreviewKeyUp += RecordUp;
+            PreviewMouseDown += RecordMouse;
+            PreviewMouseUp += RecordMouse;
             Deactivated += delegate { StopRecording(); };
             SourceInitialized += delegate { PaintTitleBar(); };
             // Folders and widgets can change from the desktop while the window is open.
@@ -143,7 +151,7 @@ namespace NeatWindows
         {
             StopRecording();
             built++;
-            recorder = null;
+            recorders.Clear();
             nameBox = null;
             folderList = null;
             detail = null;
@@ -172,9 +180,9 @@ namespace NeatWindows
             HotkeyRow(card, "Hotkey", "Hold this at the desktop to show your folders.", () => owner.Config.hotkey, names =>
             {
                 bool ok = owner.SetHotkey(names);
-                ShowHotkey();
-                if (!ok) Note("Those keys cannot be used. The hotkey was not changed.", true);
-            });
+                ShowHotkeys();
+                if (!ok) Note(recorders[0], "Those keys cannot be used. The hotkey was not changed.", true);
+            }, null);
 
             Row(card, "Hold time", "How long to hold the hotkey before the folders show.",
                 Slider("Hold time", 0, 1000, 50, owner.Config.holdMs, v => v.ToString("0") + " ms",
@@ -374,50 +382,58 @@ namespace NeatWindows
             return row;
         }
 
-        void HotkeyRow(StackPanel card, string name, string explain, Func<List<string>> now, Action<List<string>> chosen)
+        void HotkeyRow(StackPanel card, string name, string explain, Func<List<string>> now, Action<List<string>> chosen, Func<string> problem)
         {
-            keysNow = now;
-            keysChosen = chosen;
-            recorder = Button(name, "", null);
-            recorder.MinWidth = 160;
-            recorder.Click += delegate
+            var r = new Recorder { Button = Button(name, "", null), Now = now, Chosen = chosen, Problem = problem, Note = Faint("") };
+            r.Button.MinWidth = 160;
+            r.Button.Click += delegate
             {
-                if (recording) return;
-                recording = true;
+                if (recording != null) return;
+                recording = r;
                 owner.ApplyAssistant(false);   // else its keys do not come here
                 pressed.Clear();
                 down.Clear();
-                recorder.Content = "Press the keys...";
-                Note("Hold the keys together, then let go. Esc cancels.", false);
-                recorder.Focus();
+                r.Button.Content = "Press the keys...";
+                Note(r, "Hold the keys together, then let go. Esc cancels." + (problem == null ? "" : " A middle or side button of the mouse works too."), false);
+                r.Button.Focus();
             };
-            recorder.LostKeyboardFocus += delegate { StopRecording(); };
-            var row = (StackPanel)Row(card, name, explain, recorder);
-            hotkeyNote = Faint("");
-            hotkeyNote.Margin = new Thickness(0, 6, 0, 0);
-            row.Children.Add(hotkeyNote);
-            ShowHotkey();
+            r.Button.LostKeyboardFocus += delegate { if (recording == r) StopRecording(); };
+            var both = new StackPanel { Orientation = Orientation.Horizontal };
+            both.Children.Add(r.Button);
+            if (problem != null)
+            {
+                Button none = Button("No " + name.ToLowerInvariant(), "Remove", () => chosen(new List<string>()));
+                none.Margin = new Thickness(8, 0, 0, 0);
+                none.Visibility = now().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                both.Children.Add(none);
+            }
+            var row = (StackPanel)Row(card, name, explain, both);
+            r.Note.Margin = new Thickness(0, 6, 0, 0);
+            row.Children.Add(r.Note);
+            recorders.Add(r);
+            ShowHotkey(r);
         }
 
-        void ShowHotkey()
+        void ShowHotkeys() { foreach (Recorder r in recorders) ShowHotkey(r); }
+
+        static void ShowHotkey(Recorder r)
         {
-            if (recorder == null) return;
-            List<string> names = keysNow();
+            List<string> names = r.Now();
             int[] codes = Config.KeyCodes(names);
-            recorder.Content = names.Count == 0 ? "Choose keys" : codes == null ? string.Join(" + ", names.ToArray())
+            r.Button.Content = names.Count == 0 ? "Choose keys" : codes == null ? string.Join(" + ", names.ToArray())
                 : string.Join(" + ", codes.Select(c => KeyName(c)).ToArray());
-            if (page == AssistantPage) Note(owner.AssistantKeysProblem ?? "", true);
-            else if (codes == null) Note("This hotkey is not usable, so Ctrl + Shift + Space is used.", true);
+            if (r.Problem != null) Note(r, r.Problem(), true);
+            else if (codes == null) Note(r, "This hotkey is not usable, so Ctrl + Shift + Space is used.", true);
             else if (codes.Length == 1 && Risky(codes[0]))
-                Note("You may set off a single key like this by accident. Two or more keys are safer.", true);
-            else Note("", false);
+                Note(r, "You may set off a single key like this by accident. Two or more keys are safer.", true);
+            else Note(r, "", false);
         }
 
-        void Note(string text, bool warning)
+        static void Note(Recorder r, string text, bool warning)
         {
-            hotkeyNote.Text = text;
-            hotkeyNote.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Warn" : "Faint");
-            hotkeyNote.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            r.Note.Text = text;
+            r.Note.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Warn" : "Faint");
+            r.Note.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
         static bool IsModifier(int c) { return (c >= 0x10 && c <= 0x12) || c == 0x5B || c == 0x5C || (c >= 0xA0 && c <= 0xA5); }
@@ -430,6 +446,9 @@ namespace NeatWindows
         {
             switch (c)
             {
+                case 0x04: return "Middle mouse button";
+                case 0x05: return "Mouse button 4";
+                case 0x06: return "Mouse button 5";
                 case 0x08: return "Backspace";
                 case 0x0D: return "Enter";
                 case 0x10: return "Shift";
@@ -472,30 +491,51 @@ namespace NeatWindows
 
         void RecordDown(object sender, KeyEventArgs e)
         {
-            if (!recording) return;
+            if (recording == null) return;
             e.Handled = true;
             if (e.IsRepeat) return;
             int c = CodeOf(e);
             if (c == 0x1B) { StopRecording(); return; }
+            RecordDown(c);
+        }
+
+        static int CodeOf(MouseButton b) { return b == MouseButton.Middle ? 4 : b == MouseButton.XButton1 ? 5 : b == MouseButton.XButton2 ? 6 : 0; }
+
+        void RecordMouse(object sender, MouseButtonEventArgs e)
+        {
+            // The one that shows the folders works together with clicks on them.
+            if (recording == null || recording.Problem == null || CodeOf(e.ChangedButton) == 0) return;
+            e.Handled = true;
+            if (e.ButtonState == MouseButtonState.Pressed) RecordDown(CodeOf(e.ChangedButton)); else RecordUp(CodeOf(e.ChangedButton));
+        }
+
+        void RecordDown(int c)
+        {
             if (c == 0) return;
             down.Add(c);
             if (!pressed.Contains(c)) pressed.Add(c);
-            recorder.Content = string.Join(" + ", Ordered().Select(k => KeyName(k)).ToArray());
+            recording.Button.Content = string.Join(" + ", Ordered().Select(k => KeyName(k)).ToArray());
         }
 
         void RecordUp(object sender, KeyEventArgs e)
         {
-            if (!recording) return;
+            if (recording == null) return;
             e.Handled = true;
             int c = CodeOf(e);
             if (c == 0x2C && !pressed.Contains(c)) pressed.Add(c);   // Print Screen only reports its release
+            RecordUp(c);
+        }
+
+        void RecordUp(int c)
+        {
             down.Remove(c);
             if (down.Count > 0 || pressed.Count == 0) return;   // also skips the release of the Enter that started this
-            recording = false;
+            Recorder r = recording;
+            recording = null;
             var names = Ordered().Select(k => k == 0x10 ? "ShiftKey" : k == 0x11 ? "ControlKey" : k == 0x12 ? "Menu"
                 : k == 0x5B ? "LWin" : ((Forms.Keys)k).ToString()).ToList();
             owner.ApplyAssistant();
-            keysChosen(names);
+            r.Chosen(names);
         }
 
         // Ctrl, Alt, Shift, Win, then the rest in the order pressed.
@@ -506,10 +546,10 @@ namespace NeatWindows
 
         void StopRecording()
         {
-            if (!recording) return;
-            recording = false;
+            if (recording == null) return;
+            recording = null;
             owner.ApplyAssistant();
-            ShowHotkey();
+            ShowHotkeys();
         }
 
         // ---- Appearance

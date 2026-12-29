@@ -86,11 +86,28 @@ A chat with an AI of your own. Connect it once in **Settings > AI assistant**:
 2. Choose the **chat model**, or leave it empty for the usual one.
 3. Click **Test**.
 
-Then open it as a widget, with a hotkey, from the menu of the icon by the clock, or with **Open** on that page. The widget and the window show the same conversation, which lasts until **New chat** or until NeatWindows exits. Enter sends, Shift+Enter starts a new line. Closing the window does not stop the AI; the stop button does, together with the commands it had started.
+Then open it as a widget, with a hotkey, from the menu of the icon by the clock, or with **Open** on that page. The widget and the window show the same conversation, which lasts until **New chat** or until NeatWindows exits. Enter sends, Shift+Enter starts a new line. If you send something while it still works, it stops and does that instead. Closing the window does not stop the AI; the stop button does, together with the commands it had started.
 
 **Full access** is off at first. The AI can then read files and look things up, but not change anything. With it on, it can run commands, download, install, update and repair things with your rights. It is told to ask before it deletes something, but an AI can make mistakes, and a web page or file that it reads can try to mislead it. Keep a backup of what matters.
 
-**The hotkey** opens the chat, or opens it and listens. What you say is written in the box and waits for Enter, unless **Send what I say** is on. Windows does the listening: turn on online speech recognition in its privacy settings for the best result. Which languages work depends on the speech languages installed in Windows. If you asked by voice, the answer is also read aloud, in the language you spoke. While it listens, a glow lies around the screen, and a violet one while it talks. Both can be turned off.
+**Hotkeys.** The chat and the voice each have their own. Any keys work: one key alone, Ctrl + Win, two letters, or a middle or side button of the mouse. If Windows cannot keep them for NeatWindows, the program in front gets them too, and the settings say so.
+
+**Talking without the chat.** Press the voice keys and speak. It answers aloud, sentence by sentence while the answer still comes in, in the language you spoke. If it asks you something, it listens again; with **Keep listening** it always does.
+
+| Press | While | Does |
+| --- | --- | --- |
+| Voice keys | nothing happens | Listens |
+| Voice keys | it listens | Stops listening |
+| Voice keys | it works or talks | Listens to something new, and does that instead |
+| Esc twice within a second | always | Stops everything |
+
+**The small text** shows the newest messages over other programs meanwhile, and what is heard. Clicks go through it. You choose its place, width, text size, background, how many messages, and how long it stays, or turn it off. While it listens, a glow lies around the screen, and a violet one while it talks. That can be turned off too.
+
+**Voices.** Choose one of Windows, or download ten natural ones (154 MB, once). They are the free [Supertonic 3](https://github.com/supertone-inc/supertonic), run on your PC, and speak English, Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. For other languages a voice of Windows is used. They need about 350 MB of memory while you talk, and let go of it three minutes later.
+
+**Listening** is done by Windows: turn on online speech recognition in its privacy settings for the best result. Which languages work depends on the speech languages installed in Windows. In the chat, what you say is written in the box and waits for Enter, unless **Send what I say** is on.
+
+**How it answers** is in a text file, [AGENTS.md](assistant/AGENTS.md): short, simple things at once, and what it has to ask first. **Edit** in the settings makes your own copy of it, **Standard** goes back. **Thinking** set to **Quick** gives answers sooner.
 
 ## What leaves your PC
 

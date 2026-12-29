@@ -387,6 +387,11 @@ namespace NeatWindows
             string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NeatWindows");
             Delete(Path.Combine(data, "discord.token"));
             Delete(Path.Combine(data, "ai.keys"));
+            Delete(Path.Combine(data, "AGENTS.md"));
+            Delete(Path.Combine(data, "AGENTS.old.md"));
+            try { VoicePack.Remove(); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             DeleteIn(Path.Combine(data, "agents"), "*.txt");
             RemoveEmpty(Path.Combine(data, "agents"));
             RemoveEmpty(data);

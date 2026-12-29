@@ -136,7 +136,7 @@ namespace NeatWindows
                 }
                 if (n.Length == 1 && char.IsDigit(n[0])) n = "D" + n;
                 Forms.Keys key;
-                if (!Enum.TryParse(n, true, out key) || (int)key < 8 || (int)key > 254) return null;
+                if (!Enum.TryParse(n, true, out key) || (int)key < 4 /* the mouse buttons that only click */ || (int)key > 254) return null;
                 codes.Add((int)key);
             }
             return codes.Count == 0 ? null : codes.ToArray();
@@ -350,7 +350,8 @@ namespace NeatWindows
         readonly Chat chat;
         readonly Voice voice;
         AssistantWindow assistant;
-        AssistantHotkey assistantKeys;
+        readonly Talk talk;
+        AssistantHotkey chatKeys, voiceKeys;
         readonly DeskTyping typing;
         long nextTaskbar;
         FolderView view;
@@ -373,6 +374,7 @@ namespace NeatWindows
             Shortcuts.ConfigPath = configPath;
             chat = new Chat(() => config.assistant);
             voice = new Voice(chat, () => config.assistant);
+            talk = new Talk(this);
             widgets = new WidgetHost(this);
             notifier = new Notifier(this, IsNormalConfig);
             CreateTray();
@@ -639,31 +641,34 @@ namespace NeatWindows
 
         public Voice Voice { get { return voice; } }
 
-        // What is wrong with its hotkey, or null.
-        public string AssistantKeysProblem { get; private set; }
+        public Talk Talk { get { return talk; } }
 
-        // Call after changing its hotkey. Without on the keys are free, to choose them anew.
+        // What the user should know about its hotkeys, or empty.
+        public string ChatKeysNote { get; private set; }
+        public string VoiceKeysNote { get; private set; }
+
+        // Call after changing its hotkeys. Without on the keys are free, to choose them anew.
         public void ApplyAssistant(bool on = true)
         {
             AssistantOptions o = config.assistant.Check();
-            bool wanted = on && o.hotkeyDoes != "off" && o.hotkey.Count > 0;
-            AssistantKeysProblem = null;
-            if (!wanted && assistantKeys == null) return;
-            if (assistantKeys == null) assistantKeys = new AssistantHotkey(AssistantPressed);
-            int[] codes = wanted ? Config.KeyCodes(o.hotkey) : null;
-            AssistantKeysProblem = wanted && codes == null ? "These keys cannot be used." : null;
-            AssistantKeysProblem = assistantKeys.Set(codes) ?? AssistantKeysProblem;
+            ChatKeysNote = Watch(ref chatKeys, on ? o.chatKeys : null, AssistantPressed, new[] { config.hotkey });
+            VoiceKeysNote = Watch(ref voiceKeys, on ? o.voiceKeys : null, talk.Pressed, new[] { config.hotkey, o.chatKeys });
+        }
+
+        static string Watch(ref AssistantHotkey keys, List<string> names, Action pressed, List<string>[] taken)
+        {
+            bool wanted = names != null && names.Count > 0;
+            if (!wanted && keys == null) return "";
+            if (keys == null) keys = new AssistantHotkey(pressed);
+            int[] codes = wanted ? Config.KeyCodes(names) : null;
+            bool twice = codes != null && taken.Select(t => Config.KeyCodes(t)).Any(t => t != null && t.OrderBy(k => k).SequenceEqual(codes.OrderBy(k => k)));
+            keys.Set(twice ? null : codes);
+            return twice ? "Another hotkey of NeatWindows has these keys. Choose others." : wanted && codes == null ? "These keys cannot be used." : keys.Note;
         }
 
         void AssistantPressed()
         {
-            bool listen = config.assistant.hotkeyDoes == "listen";
-            if (listen)
-            {
-                OpenAssistant();
-                assistant.View.Listen();
-            }
-            else if (assistant != null && assistant.InFront) assistant.Close();
+            if (assistant != null && assistant.InFront) assistant.Close();
             else OpenAssistant();
         }
 
@@ -849,6 +854,7 @@ namespace NeatWindows
             menu.MenuItems.Add("Show folders", delegate { Reveal(); });
             menu.MenuItems.Add("Search...", delegate { OpenSearch(""); });
             menu.MenuItems.Add("AI assistant", delegate { OpenAssistant(); });
+            menu.MenuItems.Add("Talk to the AI assistant", delegate { talk.Pressed(); });
             menu.MenuItems.Add("New folder", delegate { NewFolder(); });
             menu.MenuItems.Add("Add widget...", delegate { OpenWidgetSettings(null); });
             menu.MenuItems.Add("Open config file", delegate { Process.Start("notepad.exe", "\"" + configPath + "\""); });
@@ -879,9 +885,11 @@ namespace NeatWindows
             hotkey.Dispose();
             mouse.Dispose();
             typing.Dispose();
+            talk.Close();
             voice.Close();
             chat.Close();
-            if (assistantKeys != null) assistantKeys.Dispose();
+            if (chatKeys != null) chatKeys.Dispose();
+            if (voiceKeys != null) voiceKeys.Dispose();
             updater.Stop();
             if (saveTimer.IsEnabled) Save();
             widgets.Dispose();
@@ -1286,6 +1294,7 @@ namespace NeatWindows
             if (message.Length == 1 && message[0] == "--updated") { Tell("NeatWindows is updated to version " + Updater.Running + "."); return; }
             if (message.Length == 1 && message[0] == "--panel") { OpenPanel(); return; }
             if (message.Length == 1 && message[0] == "--assistant") { OpenAssistant(); return; }
+            if (message.Length == 1 && message[0] == "--talk") { talk.Pressed(); return; }
             if (message.Length > 0 && message[0] == "--search") { OpenSearch(string.Join(" ", message.Skip(1).ToArray())); return; }
             if (message.Length == 1 && message[0] == "--examples") { notifier.Examples(); return; }
             if (view == null && !dialogOpen) ReloadIfEdited();
@@ -1802,6 +1811,12 @@ namespace NeatWindows
             if (args.Length == 2 && args[0] == "--agent")
             {
                 AgentSignals.Hook(args[1]);
+                return;
+            }
+            // Run by VoiceEngine: only makes sound out of words.
+            if (args.Length == 1 && args[0] == "--voice-engine")
+            {
+                VoiceEngine.Run();
                 return;
             }
             // Run as administrator by DesktopFiles.Ask.

@@ -33,7 +33,9 @@ namespace NeatWindows
                 // An error on this thread would end the program and leave its files hidden.
                 try
                 {
-                    try { text = New(); }
+                    string pretend = Environment.GetEnvironmentVariable("NEATWINDOWS_TEST_SAYS");
+                    if (pretend != null && System.IO.File.Exists(pretend)) text = Pretend(pretend);
+                    else try { text = New(); }
                     catch (Exception) { if (!cancelled) text = Offline(); }
                 }
                 catch (Exception ex) { problem = "It could not listen. Is there a microphone, and may desktop apps use it (Windows settings, Privacy, Microphone)? Windows says: " + ex.Message.Trim(); }
@@ -46,6 +48,28 @@ namespace NeatWindows
         void Open() { ui.BeginInvoke(new Action(() => { if (!cancelled && Started != null) Started(); })); }
 
         void Tell(string text) { ui.BeginInvoke(new Action(() => { if (!cancelled && Heard != null) Heard(text); })); }
+
+        // For the tests, where nobody can speak: takes the first line of a file.
+        string Pretend(string file)
+        {
+            string[] lines = System.IO.File.ReadAllLines(file);
+            language = "en-US";
+            Open();
+            Thread.Sleep(700);
+            if (cancelled || lines.Length == 0) return "";
+            if (lines[0] == "...")   // nobody says anything for a while
+            {
+                for (int i = 0; i < 60 && !cancelled; i++) Thread.Sleep(100);
+                return "";
+            }
+            Tell(lines[0]);
+            Thread.Sleep(700);
+            if (cancelled) return "";
+            var rest = new string[lines.Length - 1];
+            Array.Copy(lines, 1, rest, 0, rest.Length);
+            System.IO.File.WriteAllLines(file, rest);
+            return lines[0];
+        }
 
         // Fails if online speech recognition is off in Windows' privacy settings.
         string New()

@@ -35,6 +35,7 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 - Give every new `DispatcherTimer` the priority `DispatcherPriority.Normal`. The default one can come seconds late.
 - The window thread shows the folders and runs the animations, so it must never wait. Web requests and Windows' slow lists go on another thread.
 - A file can be on a server that is off, and then every question about it takes 20 seconds or more. Ask `Network.Away` first, look at it in `Network.Do`, and start it with `Network.Start`.
+- `assistant\AGENTS.md` is not for work on this repository: it is what NeatWindows tells the user's AI. It is built into the program.
 - What differs between Windows 10 and 11 goes in `win10\Platform.cs` and `win11\Platform.cs`, with the same members in both.
 
 ## Test as much as the change needs
@@ -61,7 +62,7 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 | Search, `FileIndex.cs` | `search start` |
 | Widgets | `widgets:cases` and the part that fits: `show`, `content`, `follow`, `bad`, `gallery`, `sets` |
 | Taskbar, `win11\` | `taskbar -vm` |
-| `Assistant*.cs`, `Speech.cs`, `Voice.cs`, `SettingsAssistant.cs` | `assistant`, here and with `-vm`: only the VM listens and talks. Parts: `page`, `chat`, `programs`, `api`, `keys`, `widget`, `voice` |
+| `Assistant*.cs`, `Speech.cs`, `Voice*.cs`, `Talk.cs`, `SettingsAssistant.cs` | `assistant`, here and with `-vm`: only the VM listens and talks. Parts: `page`, `chat`, `programs`, `api`, `keys`, `widget`, `voice` (downloads the voices), `talk` |
 | `Notifications.cs`, `AgentSignals.cs` | `dots`. `-vm` also tests the dot of Claude Code |
 | `WindowsNotes.cs` | `banners dots -vm` |
 | `QuickPanel.cs`, `KeyboardLock.cs` | `panel panel:lock -vm` |

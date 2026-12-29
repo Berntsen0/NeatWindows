@@ -24,14 +24,16 @@ namespace NeatWindows
 
         readonly List<object> messages = new List<object>();
         bool claude;
+        string stopped;                            // the last question, if it was stopped: its messages are gone
 
         public override void Answer(Turn t)
         {
             claude = t.Provider.Id == "anthropic";
             string key = AssistantKeys.Get(t.Provider.Id);
             int before = messages.Count;
-            if (before == 0 && !claude) messages.Add(new Json { { "role", "system" }, { "content", Chat.About(t.Full) } });
-            messages.Add(new Json { { "role", "user" }, { "content", t.Said } });
+            if (before == 0 && !claude) messages.Add(new Json { { "role", "system" }, { "content", t.About } });
+            messages.Add(new Json { { "role", "user" }, { "content", stopped == null ? t.Said
+                : "(Before this I asked the following, and stopped you while you worked on it: " + stopped + ")\n\n" + t.Said } });
             bool good = false;
             try
             {
@@ -45,7 +47,11 @@ namespace NeatWindows
                 good = !t.Stopped;
             }
             // A question without its answer would make the next one fail.
-            finally { if (!good) messages.RemoveRange(before, messages.Count - before); }
+            finally
+            {
+                if (!good) messages.RemoveRange(before, messages.Count - before);
+                stopped = t.Stopped ? t.Said : null;
+            }
         }
 
         // ---- The two ways of asking. True when the answer is complete.
@@ -60,10 +66,11 @@ namespace NeatWindows
             tools.Add(new Json { { "type", old ? "web_search_20250305" : "web_search_20260318" }, { "name", "web_search" } });
             var body = new Json
             {
-                { "model", t.Model }, { "max_tokens", 16000 }, { "system", Chat.About(t.Full) }, { "tools", tools }, { "messages", messages },
+                { "model", t.Model }, { "max_tokens", 16000 }, { "system", t.About }, { "tools", tools }, { "messages", messages },
                 { "cache_control", new Json { { "type", "ephemeral" } } }
             };
             bool fallback = WithFallback.Contains(t.Model);
+            if (t.Effort.Length > 0 && (fallback || t.Model == "claude-haiku-5-5")) body["output_config"] = new Json { { "effort", t.Effort } };
             if (fallback) body["fallbacks"] = "default";
             Json m = Call(t, t.Address + "/messages", key, body, fallback);
             t.Uses(ProgramTalker.Str(m, "model"));

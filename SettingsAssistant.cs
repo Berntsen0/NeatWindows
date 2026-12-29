@@ -14,8 +14,6 @@ namespace NeatWindows
 {
     partial class SettingsWindow
     {
-        static readonly string[] HotkeyDoes = { "off", "chat", "listen" };
-
         void AssistantSettings(StackPanel body)
         {
             Func<AssistantOptions> o = () => owner.Config.assistant;
@@ -38,6 +36,12 @@ namespace NeatWindows
             {
                 if (p.Program != null) ProgramRows(card, p); else ApiRows(card, p);
                 ModelRow(card, p);
+                if (p.Id == "claude" || p.Id == "codex" || p.Id == "anthropic")
+                {
+                    string[] efforts = { "quick", "normal", "thorough" };
+                    Row(card, "Thinking", "Quick answers sooner and costs less. Thorough is for hard problems.",
+                        Choice("Thinking", new[] { "Quick", "Normal", "Thorough" }, Array.IndexOf(efforts, o().effort), i => { o().effort = efforts[i]; owner.SaveSoon(); }));
+                }
                 TestRow(card);
             }
 
@@ -73,37 +77,27 @@ namespace NeatWindows
                 ask.BringIntoView();
             };
 
-            card = Section(body, "Opening it");
-            Row(card, "Hotkey", "Opens the chat over any program, or also starts to listen. Press it again to close it, or to stop listening.",
-                Choice("Assistant hotkey does", new[] { "Off", "Open chat", "Listen" }, Array.IndexOf(HotkeyDoes, o().hotkeyDoes), i =>
-                {
-                    o().hotkeyDoes = HotkeyDoes[i];
-                    owner.ApplyAssistant();
-                    owner.SaveSoon();
-                    ShowHotkey();
-                }));
-            HotkeyRow(card, "Assistant keys", "One key together with Ctrl, Alt or Win. On many keyboards Ctrl + Alt is the same as Alt Gr, and then types a sign.", () => o().hotkey, names =>
-            {
-                o().hotkey = names;
-                if (o().hotkeyDoes == "off") o().hotkeyDoes = "chat";
-                owner.ApplyAssistant();
-                owner.SaveSoon();
-                string problem = owner.AssistantKeysProblem;
-                Build();
-                if (problem != null) Note(problem, true);
-            });
-            CheckBox spoken = Toggle("Send what I say", o().sendSpoken);
-            RoutedEventHandler said = delegate { o().sendSpoken = spoken.IsChecked == true; owner.SaveSoon(); };
-            spoken.Checked += said;
-            spoken.Unchecked += said;
-            Row(card, "Send what I say", "Sends it when you stop talking. Off: it waits in the box until you press Enter.", spoken);
-            CheckBox aloud = Toggle("Read answers aloud", o().speakAnswers), light = Toggle("Glow around the screen", o().glow);
-            RoutedEventHandler voice = delegate { o().speakAnswers = aloud.IsChecked == true; o().glow = light.IsChecked == true; owner.SaveSoon(); };
-            foreach (CheckBox each in new[] { aloud, light }) { each.Checked += voice; each.Unchecked += voice; }
-            Row(card, "Read answers aloud", "Only when you asked by voice. Press the keys or the microphone button to interrupt it.", aloud);
-            Row(card, "Glow around the screen", "While it listens, and in violet while it talks.", light);
+            InstructionsRow(card);
+
+            card = Section(body, "Hotkeys");
+            const string any = " Any keys, also one alone, or a mouse button.";
+            HotkeyRow(card, "Chat keys", "Open the chat over any program, and close it again." + any, () => o().chatKeys, names => { o().chatKeys = names; KeysChosen(); }, () => owner.ChatKeysNote);
+            HotkeyRow(card, "Voice keys", "Talk to it without the chat. Press again to stop listening, or to say something new while it works or talks. Esc twice stops everything." + any,
+                () => o().voiceKeys, names => { o().voiceKeys = names; KeysChosen(); }, () => owner.VoiceKeysNote);
+
+            card = Section(body, "Voice");
+            Switch(card, "Read answers aloud", "Only when you asked by voice.", () => o().speakAnswers, on => o().speakAnswers = on);
+            VoiceRows(card);
+            Switch(card, "Keep listening", "After an answer it listens again, so that you can go on talking. Off: only when it asks you something.", () => o().keepListening, on => o().keepListening = on);
+            Switch(card, "Send what I say", "In the chat, sends it when you stop talking. Off: it waits in the box until you press Enter.", () => o().sendSpoken, on => o().sendSpoken = on);
+            Switch(card, "Glow around the screen", "While it listens, and in violet while it talks.", () => o().glow, on => o().glow = on);
             Row(card, "Speech", "Windows writes down what you say. Turn on online speech recognition there for the best result and more languages.",
                 Button("Speech settings", "Windows settings", () => Start("ms-settings:privacy-speech")));
+
+            card = Section(body, "Small text while you talk");
+            CaptionRows(card);
+
+            card = Section(body, "Chat");
             Row(card, "Chat window", "Also in the menu of the icon by the clock.", Button("Open the assistant", "Open", () => owner.OpenAssistant()));
             Button add = Button("Add assistant widget", "Add widget", null);
             add.Click += delegate
@@ -114,6 +108,178 @@ namespace NeatWindows
             };
             Row(card, "Widget", "The same chat on the desktop.", add);
         }
+
+        void KeysChosen()
+        {
+            owner.ApplyAssistant();
+            owner.SaveSoon();
+            Build();
+        }
+
+        void Switch(StackPanel card, string name, string explain, Func<bool> now, Action<bool> set)
+        {
+            CheckBox box = Toggle(name, now());
+            RoutedEventHandler changed = delegate { set(box.IsChecked == true); owner.SaveSoon(); };
+            box.Checked += changed;
+            box.Unchecked += changed;
+            Row(card, name, explain, box);
+        }
+
+        // ---- How it behaves
+
+        void InstructionsRow(StackPanel card)
+        {
+            bool own = Instructions.Own;
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            TextBlock note = Faint("");
+            note.Visibility = Visibility.Collapsed;
+            Action<string> tell = text => { note.Text = text; note.Visibility = Visibility.Visible; };
+            Button edit = Button("Edit the instructions", "Edit", () =>
+            {
+                try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Instructions.ToEdit() + "\"")); tell("Save it there. It counts from the next new chat."); }
+                catch (Exception ex) { tell("Not opened: " + ex.Message); }
+            });
+            buttons.Children.Add(edit);
+            if (own)
+            {
+                Button back = Button("Use the standard instructions", "Standard", () =>
+                {
+                    try { Instructions.Reset(); Build(); }
+                    catch (Exception ex) { tell("Not changed: " + ex.Message); }
+                });
+                back.Margin = new Thickness(8, 0, 0, 0);
+                buttons.Children.Add(back);
+            }
+            var row = (StackPanel)Row(card, "Instructions", (own ? "Your own. " : "") + "How it answers and what it asks first, in a text file (AGENTS.md). As it comes: short answers, simple things at once.", buttons);
+            note.Margin = new Thickness(0, 6, 0, 0);
+            row.Children.Add(note);
+        }
+
+        // ---- The voice
+
+        void VoiceRows(StackPanel card)
+        {
+            Func<AssistantOptions> o = () => owner.Config.assistant;
+            NaturalVoice natural = NaturalVoice.All.FirstOrDefault(v => v.Id == o().voice);
+            Button which = Button("Voice", natural != null ? natural.Name : o().voice.Length == 0 ? "Windows" : "...", null);
+            which.MinWidth = 160;
+            const string usual = "Windows, in the language you speak";
+            if (natural == null && o().voice.Length > 0)
+                Later(() => Voice.WindowsVoices().Where(v => v.Id == o().voice).Select(v => v.DisplayName).FirstOrDefault(), (name, problem) => which.Content = name ?? "Windows");
+            which.Click += delegate
+            {
+                Later(() => Voice.WindowsVoices().Select(v => new KeyValuePair<string, string>(v.Id, v.DisplayName + "  (" + v.Language + ")")).ToList(), (windows, problem) =>
+                {
+                    var all = VoicePack.Installed ? NaturalVoice.All.Select(v => new KeyValuePair<string, string>(v.Id, v.Name)).ToList() : new List<KeyValuePair<string, string>>();
+                    all.Add(new KeyValuePair<string, string>("", usual));
+                    all.AddRange(windows ?? new List<KeyValuePair<string, string>>());
+                    ShowMenu(which, all.Select(v => v.Value), all.Where(v => v.Key == o().voice).Select(v => v.Value).FirstOrDefault(), name =>
+                    {
+                        o().voice = all.First(v => v.Value == name).Key;
+                        which.Content = name == usual ? "Windows" : name;
+                        owner.SaveSoon();
+                        owner.Voice.Try();
+                    });
+                });
+            };
+            var both = new StackPanel { Orientation = Orientation.Horizontal };
+            both.Children.Add(which);
+            Button play = Button("Hear the voice", "Listen", () => owner.Voice.Try());
+            play.Margin = new Thickness(8, 0, 0, 0);
+            both.Children.Add(play);
+            Row(card, "Voice", "Choosing one lets you hear it. If a voice does not speak your language, one of Windows does it.", both);
+            PackRow(card);
+            Row(card, "Speed", "", Slider("Voice speed", 70, 160, 5, o().voiceSpeed * 100, v => v.ToString("0") + " %", v => { o().voiceSpeed = v / 100; owner.SaveSoon(); }));
+            Row(card, "Volume", "", Slider("Voice volume", 5, 100, 5, o().voiceVolume, v => v.ToString("0") + " %", v => { o().voiceVolume = (int)Math.Round(v); owner.SaveSoon(); }));
+        }
+
+        void PackRow(StackPanel card)
+        {
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            Button licence = Button("Licence of the natural voices", "Licence", () => Start(VoicePack.Licence)), act = Button("Natural voices", "", null);
+            act.Margin = new Thickness(8, 0, 0, 0);
+            buttons.Children.Add(licence);
+            buttons.Children.Add(act);
+            var row = (StackPanel)Row(card, "Natural voices", "Ten that sound like people, in 31 languages. Made on this PC by the free Supertonic 3, so nothing you hear is sent anywhere.", buttons);
+            TextBlock note = Faint("");
+            note.Margin = new Thickness(0, 6, 0, 0);
+            AutomationProperties.SetAutomationId(note, "natural voices state");
+            row.Children.Add(note);
+            Action show = () =>
+            {
+                bool here = !VoicePack.Busy && VoicePack.Installed;
+                act.Content = VoicePack.Busy ? "Cancel" : here ? "Remove" : "Download (" + VoicePack.Megabytes + " MB)";
+                note.Text = VoicePack.Busy ? "Downloading: " + VoicePack.Percent + " %" : VoicePack.Problem ?? (here ? "Downloaded. Choose one above." : "");
+                note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            };
+            show();
+            int mine = built;
+            bool was = VoicePack.Busy;
+            Action changed = null;
+            changed = () =>
+            {
+                if (mine != built || !IsLoaded) { VoicePack.Changed -= changed; return; }
+                show();
+                if (was && !VoicePack.Busy && VoicePack.Installed && owner.Config.assistant.voice.Length == 0)
+                {
+                    // Who downloads them wants one of them.
+                    owner.Config.assistant.voice = NaturalVoice.All[0].Id;
+                    owner.SaveSoon();
+                    Build();
+                    owner.Voice.Try();
+                }
+                was = VoicePack.Busy;
+            };
+            VoicePack.Changed += changed;
+            act.Click += delegate
+            {
+                if (VoicePack.Busy) { VoicePack.Cancel(); return; }
+                if (!VoicePack.Installed) { was = true; VoicePack.Download(); return; }
+                if (NaturalVoice.All.Any(v => v.Id == owner.Config.assistant.voice)) owner.Config.assistant.voice = "";
+                owner.SaveSoon();
+                owner.Voice.Release();
+                act.IsEnabled = false;
+                Later(() => { VoicePack.Remove(); return true; }, (ok, problem) =>
+                {
+                    if (problem == null) { Build(); return; }
+                    act.IsEnabled = true;
+                    note.Text = "Not removed: " + problem;
+                    note.Visibility = Visibility.Visible;
+                });
+            };
+        }
+
+        // ---- The small text
+
+        void CaptionRows(StackPanel card)
+        {
+            Func<CaptionOptions> c = () => owner.Config.assistant.captions;
+            Action changed = () => { owner.SaveSoon(); owner.Talk.Example(); };
+            CheckBox on = Toggle("Show the newest messages", c().on);
+            RoutedEventHandler set = delegate { c().on = on.IsChecked == true; changed(); };
+            on.Checked += set;
+            on.Unchecked += set;
+            Row(card, "Show the newest messages", "A small window over other programs while you talk without the chat. Clicks go through it. Each change here shows it for a moment.", on);
+            Button place = Button("Place of the text", Capital(c().place), null);
+            place.MinWidth = 130;
+            place.Click += delegate
+            {
+                ShowMenu(place, CaptionOptions.Places.Select(p => Capital(p)), Capital(c().place), name =>
+                {
+                    c().place = name.ToLowerInvariant();
+                    place.Content = name;
+                    changed();
+                });
+            };
+            Row(card, "Place", "On the monitor with the mouse.", place);
+            Row(card, "Messages", "How many of the newest.", Slider("Messages shown", 1, 8, 1, c().messages, v => v.ToString("0"), v => { c().messages = (int)Math.Round(v); changed(); }));
+            Row(card, "Text size", "", Slider("Size of the small text", 10, 28, 1, c().font, v => v.ToString("0"), v => { c().font = Math.Round(v); changed(); }));
+            Row(card, "Width", "", Slider("Width of the small text", 200, 800, 20, c().width, v => v.ToString("0"), v => { c().width = (int)Math.Round(v); changed(); }));
+            Row(card, "Background", "0 % shows only the words.", Slider("Background of the small text", 0, 100, 5, c().opacity, v => v.ToString("0") + " %", v => { c().opacity = (int)Math.Round(v); changed(); }));
+            Row(card, "Stays for", "After the last word.", Slider("The small text stays for", 2, 60, 1, c().stay, v => v.ToString("0") + " s", v => { c().stay = (int)Math.Round(v); changed(); }));
+        }
+
+        static string Capital(string s) { return char.ToUpperInvariant(s[0]) + s.Substring(1); }
 
         static void Start(string what)
         {

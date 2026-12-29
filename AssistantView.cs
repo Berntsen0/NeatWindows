@@ -113,7 +113,7 @@ namespace NeatWindows
             {
                 if (e.Key != Key.Enter || (Keyboard.Modifiers & ModifierKeys.Shift) != 0) return;
                 e.Handled = true;
-                if (!Chat.Busy) Send();
+                Send();
             };
             Chat.Changed += Show;
             C.Owner.Voice.Changed += ShowState;
@@ -165,17 +165,16 @@ namespace NeatWindows
             string text = Box.Text, language = spoken;
             Box.Text = "";
             C.Owner.Voice.Hush();
-            if (!Chat.Send(text)) Box.Text = text;
-            else if (language != null) C.Owner.Voice.Asked(language);
+            if (!Chat.Send(text, language)) Box.Text = text;
             scroll.ScrollToEnd();
         }
 
         void SendOrStop()
         {
             if (C.Preview) return;
-            if (Chat.Busy) Chat.Stop();
-            else if (Box.Text.Trim().Length == 0) C.Owner.Voice.Hush();
-            else Send();
+            if (Box.Text.Trim().Length > 0) { Send(); return; }
+            Chat.Stop();
+            C.Owner.Voice.Hush();
         }
 
         // ---- What is said
@@ -230,7 +229,7 @@ namespace NeatWindows
             string say = listener != null ? open ? "Listening..." : "Getting ready to listen..." : C.Owner.Voice.Talking ? "Talking..." : Chat.Busy ? "Working..." : heard;
             if (state.Text != say) state.Text = say;
             state.Visibility = say.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            bool stop = Chat.Busy || C.Owner.Voice.Talking && Box.Text.Trim().Length == 0;
+            bool stop = (Chat.Busy || C.Owner.Voice.Talking) && Box.Text.Trim().Length == 0;   // else it is told something new
             string act = stop ? "Stop" : "Send";
             if (AutomationProperties.GetName(send) != act)
             {
@@ -251,6 +250,8 @@ namespace NeatWindows
         public void Listen()
         {
             if (listener != null) { StopListening(); return; }
+            if (C.Owner.Voice.Hears) return;   // without the chat, or in the other one
+            C.Owner.Voice.Prepare();
             before = Box.Text.Trim().Length == 0 ? "" : Box.Text.TrimEnd() + " ";
             heard = "";
             Listener mine = listener = new Listener();
@@ -263,11 +264,11 @@ namespace NeatWindows
                 if (text.Length > 0) Put(text);
                 if (text.Length > 0) spoken = mine.Language;
                 heard = problem ?? (text.Length == 0 ? "Nothing was heard." : "");
-                if (text.Length > 0 && C.Owner.Config.assistant.sendSpoken && !Chat.Busy) Send();
+                if (text.Length > 0 && C.Owner.Config.assistant.sendSpoken) Send();
                 ShowState();
             };
             open = false;
-            C.Owner.Voice.Hush();
+            if (C.Owner.Voice.Talking) C.Owner.Voice.Hush();
             mine.Started += () => { if (listener == mine) { open = true; C.Owner.Voice.Listening(this, true); ShowState(); } };
             mine.Start();
             Box.Focus();
@@ -336,7 +337,7 @@ namespace NeatWindows
             tick.Start();
             PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
             Closing += delegate { if (WindowState == WindowState.Normal) last = new Size(ActualWidth, ActualHeight); };
-            Closed += delegate { tick.Stop(); View.Close(); if (owner.Voice.Talking) owner.Voice.Hush(); };
+            Closed += delegate { tick.Stop(); View.Close(); if (owner.Voice.Talking && !owner.Talk.On) owner.Voice.Hush(); };
         }
 
         // Makes it again in the colours of now.

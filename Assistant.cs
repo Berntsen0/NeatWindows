@@ -24,13 +24,27 @@ namespace NeatWindows
         public Dictionary<string, string> paths { get; set; }      // where a program is, if it is not found by itself
         public string address { get; set; }                        // of the provider "other"
         public bool fullAccess { get; set; }                       // may change things on the PC, without asking
-        public string hotkeyDoes { get; set; }                     // off, chat or listen
-        public List<string> hotkey { get; set; }                   // as Config.hotkey
-        public bool sendSpoken { get; set; }                       // sends what was said without waiting for Enter
+        public string effort { get; set; }                         // quick, normal or thorough: how long it may think
+        public List<string> chatKeys { get; set; }                 // open the chat; as Config.hotkey, empty for none
+        public List<string> voiceKeys { get; set; }                // talk to it without the chat
+        public string hotkeyDoes { get; set; }                     // once there was one hotkey, that did this:
+        public List<string> hotkey { get; set; }                   // off, chat or listen. Now always null
+        public bool sendSpoken { get; set; }                       // sends what was said in the chat without waiting for Enter
         public bool speakAnswers { get; set; }                     // reads the answer to a spoken question aloud
+        public bool keepListening { get; set; }                    // listens again after each answer
+        public string voice { get; set; }                          // empty: of Windows, in the language of the question. Or "natural:F1", or the ID of one of Windows
+        public double voiceSpeed { get; set; }                     // 1 is normal
+        public int voiceVolume { get; set; }                       // percent
         public bool glow { get; set; }                             // around the screen while it listens or talks
+        public CaptionOptions captions { get; set; }               // the small text while talking without the chat
 
-        public AssistantOptions() { speakAnswers = glow = true; }   // on unless the file says otherwise
+        public AssistantOptions()   // unless the file says otherwise
+        {
+            speakAnswers = glow = true;
+            effort = "quick";
+            voiceSpeed = 1;
+            voiceVolume = 100;
+        }
 
         public AssistantOptions Check()
         {
@@ -38,8 +52,20 @@ namespace NeatWindows
             models = models ?? new Dictionary<string, string>();
             paths = paths ?? new Dictionary<string, string>();
             address = (address ?? "").Trim();
-            if (hotkeyDoes != "chat" && hotkeyDoes != "listen") hotkeyDoes = "off";
-            hotkey = hotkey ?? new List<string>();
+            effort = Look.OneOf(new[] { "normal", "quick", "thorough" }, effort);
+            chatKeys = chatKeys ?? new List<string>();
+            voiceKeys = voiceKeys ?? new List<string>();
+            if (hotkey != null && hotkey.Count > 0)
+            {
+                if (hotkeyDoes == "chat" && chatKeys.Count == 0) chatKeys = hotkey;
+                if (hotkeyDoes == "listen" && voiceKeys.Count == 0) voiceKeys = hotkey;
+            }
+            hotkeyDoes = null;
+            hotkey = null;
+            voice = voice ?? "";
+            voiceSpeed = voiceSpeed <= 0 ? 1 : Math.Max(0.7, Math.Min(1.6, voiceSpeed));
+            voiceVolume = Math.Max(0, Math.Min(100, voiceVolume));
+            captions = (captions ?? new CaptionOptions()).Check();
             return this;
         }
 
@@ -51,6 +77,83 @@ namespace NeatWindows
                 string m;
                 return models.TryGetValue(provider, out m) && !string.IsNullOrWhiteSpace(m) ? m.Trim() : Provider.Of(provider) == null ? "" : Provider.Of(provider).Usual;
             }
+        }
+    }
+
+    // The small window with the newest of the conversation, while talking without the chat.
+    public class CaptionOptions
+    {
+        public static readonly string[] Places = { "bottom right", "bottom center", "bottom left", "top right", "top center", "top left" };
+
+        public bool on { get; set; }
+        public string place { get; set; }          // one of Places
+        public int width { get; set; }
+        public double font { get; set; }
+        public int opacity { get; set; }           // of what is behind the text, in percent
+        public int messages { get; set; }          // how many are shown
+        public int stay { get; set; }              // seconds after the last word
+
+        public CaptionOptions() { on = true; opacity = 55; }
+
+        public CaptionOptions Check()
+        {
+            place = Look.OneOf(Places, place);
+            width = width <= 0 ? 340 : Math.Max(200, Math.Min(800, width));
+            font = font <= 0 ? 13 : Math.Max(10, Math.Min(28, font));
+            opacity = Math.Max(0, Math.Min(100, opacity));
+            messages = messages <= 0 ? 2 : Math.Min(8, messages);
+            stay = stay <= 0 ? 8 : Math.Min(60, stay);
+            return this;
+        }
+    }
+
+    // How the AI should behave: assistant\AGENTS.md of this version, or the user's own text if they changed it.
+    static class Instructions
+    {
+        const int Most = 20000;   // characters
+
+        public static string FilePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NeatWindows", "AGENTS.md"); } }
+
+        public static bool Own { get { return File.Exists(FilePath); } }
+
+        public static string Standard
+        {
+            get
+            {
+                using (var r = new StreamReader(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("AGENTS.md"), Encoding.UTF8)) return r.ReadToEnd();
+            }
+        }
+
+        public static string Read()
+        {
+            try
+            {
+                if (!Own) return Standard;
+                string text = File.ReadAllText(FilePath);
+                return text.Length > Most ? text.Substring(0, Most) : text;
+            }
+            catch (IOException) { return Standard; }
+            catch (UnauthorizedAccessException) { return Standard; }
+        }
+
+        // The path of a text the user can change. Made only then, so that everybody else gets better ones with an update.
+        public static string ToEdit()
+        {
+            if (!Own)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllText(FilePath, Standard.Replace("\r", "").Replace("\n", "\r\n"), new UTF8Encoding(true));   // Notepad of Windows 10
+            }
+            return FilePath;
+        }
+
+        // Back to the text of NeatWindows. The user's own stays beside it.
+        public static void Reset()
+        {
+            if (!Own) return;
+            string old = Path.ChangeExtension(FilePath, ".old.md");
+            File.Delete(old);
+            File.Move(FilePath, old);
         }
     }
 
@@ -121,6 +224,8 @@ namespace NeatWindows
     class Turn
     {
         public string Said, Model;                 // Model: empty for the usual one
+        public string About;                       // what it has to know, the same for the whole conversation
+        public string Effort = "";                 // low or high, or empty for what is usual
         public bool Full;
         public Provider Provider;
         public string Path, Address;
@@ -147,14 +252,21 @@ namespace NeatWindows
         readonly List<ChatLine> pending = new List<ChatLine>();   // came in, but are not shown yet
         bool asked, pause;
         Talker talker;
-        string talkerFor = "";
+        string talkerFor = "", about = "";
         Turn turn;
+        string next, nextSpoken;                   // is asked as soon as it has stopped with what it does
 
         public readonly List<ChatLine> Lines = new List<ChatLine>();
         public string Draft = "";                  // typed but not sent: a widget is made again when its looks change
         public string Model = "";                  // that answered last
         public event Action Changed;
         public bool Busy { get { return turn != null; } }
+        public int Question { get; private set; }  // goes up with each
+        public string Spoken { get; private set; } // the language of the last question, or null if it was typed
+
+        public const string StoppedText = "Stopped";
+        // Not shown, but the AI has to know.
+        const string Aloud = "\n\n(I said this aloud, so a word can have been misheard, and your answer is read aloud. Answer in one or two short sentences as you would say them, without lists, paths, links or code, unless I ask for them. Use the language of my own words above, not of this note.)";
 
         public Chat(Func<AssistantOptions> options) { this.options = options; }
 
@@ -172,10 +284,18 @@ namespace NeatWindows
             }
         }
 
-        public bool Send(string text)
+        // While it still works on something, it stops with that and does this instead.
+        public bool Send(string text, string spoken = null)
         {
             text = text.Trim();
-            if (text.Length == 0 || Busy || Problem != null) return false;
+            if (text.Length == 0 || Problem != null) return false;
+            if (Busy)
+            {
+                Halt();
+                next = text;
+                nextSpoken = spoken;
+                return true;
+            }
             AssistantOptions o = options();
             Provider p = Provider.Of(o.provider);
             string path;
@@ -187,9 +307,12 @@ namespace NeatWindows
                 if (talker != null) Lines.Add(new ChatLine { Kind = ChatKind.Step, Text = "A new conversation with " + p.Name });
                 talker = p.Program != null ? (Talker)new ProgramTalker() : new ApiTalker();
                 talkerFor = kind;
+                about = About(o.fullAccess) + "\n\n" + Instructions.Read();   // once: it must not change in the middle
             }
             Lines.Add(new ChatLine { Kind = ChatKind.User, Text = text });
-            var t = new Turn { Said = text, Model = o.Model, Full = o.fullAccess, Provider = p, Path = path, Address = p.Id == "other" ? o.address : p.Address };
+            Question++;
+            Spoken = spoken;
+            var t = new Turn { Said = spoken != null && o.speakAnswers ? text + Aloud : text, About = about, Effort = o.effort == "quick" ? "low" : o.effort == "thorough" ? "high" : "", Model = o.Model, Full = o.fullAccess, Provider = p, Path = path, Address = p.Id == "other" ? o.address : p.Address };
             t.Words = s => Came(t, ChatKind.Reply, s);
             t.Step = s => Came(t, ChatKind.Step, s);
             t.Pause = () => { lock (gate) pause = true; };
@@ -206,10 +329,12 @@ namespace NeatWindows
                 {
                     if (turn != t) return;   // a new conversation was started
                     Show();
-                    if (t.Stopped) Lines.Add(new ChatLine { Kind = ChatKind.Step, Text = "Stopped" });
+                    if (t.Stopped) Lines.Add(new ChatLine { Kind = ChatKind.Step, Text = StoppedText });
                     else if (wrong != null) Lines.Add(new ChatLine { Kind = ChatKind.Error, Text = wrong });
                     turn = null;
-                    Tell();
+                    string then = next;
+                    next = null;
+                    if (then == null || !Send(then, nextSpoken)) Tell();
                 }));
             }) { IsBackground = true, Name = "AI assistant" }.Start();
             Tell();
@@ -250,6 +375,12 @@ namespace NeatWindows
 
         public void Stop()
         {
+            next = null;
+            Halt();
+        }
+
+        void Halt()
+        {
             if (turn == null) return;
             turn.Stopped = true;
             Turn t = turn;
@@ -277,10 +408,10 @@ namespace NeatWindows
 
         void Tell() { if (Changed != null) Changed(); }
 
-        // What the AI is told about where it is. No quotes or percent signs: it goes through a command line.
+        // What the AI is told about where it is, before the text that the user can change.
         public static string About(bool full)
         {
-            return "You are the assistant in a small chat window of NeatWindows, on the Windows PC of the user. Answer briefly, in plain text without Markdown, and in the same language as the last message of the user, whatever the language of Windows is. "
+            return "You are the assistant in a small chat window of NeatWindows, on the Windows PC of the user. Answer briefly, in plain text without Markdown, and always in the same language as the last message of the user, whatever the language of Windows is. "
                 + (full ? "You may run commands, download, install, update and change things on this PC when the user asks for it. Ask first, and wait for the answer, before you delete or overwrite files of the user, "
                     + "restart the PC, or do anything else that cannot be undone. Say what you did. "
                     : "You can only look things up. You cannot change anything on this PC. If that is needed, say that the user can turn on Full access in Settings, AI assistant. ")
@@ -289,17 +420,22 @@ namespace NeatWindows
         }
     }
 
-    // The keys that open the assistant. Windows watches them, so the program in front does not get them, and it costs nothing.
+    // The keys that open the assistant or let it listen. Where that is possible Windows watches them: then the program in front
+    // does not get them, and it costs nothing. For the rest, such as Ctrl + Win alone, two letters or a mouse button, we look.
     class AssistantHotkey : IDisposable
     {
         [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(IntPtr window, int id, int modifiers, int key);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
 
         readonly HwndSource window = new HwndSource(new HwndSourceParameters("NeatWindows assistant keys") { ParentWindow = new IntPtr(-3) /* only for messages */, WindowStyle = 0 });
+        readonly Action pressed;
+        HotkeyWatch watch;
         bool on;
+        volatile bool down, clicked;   // clicked: a mouse button was used while the keys were down, as in Ctrl + click
 
         public AssistantHotkey(Action pressed)
         {
+            this.pressed = pressed;
             window.AddHook((IntPtr h, int message, IntPtr w, IntPtr l, ref bool handled) =>
             {
                 if (message == 0x312 /* WM_HOTKEY */) { handled = true; pressed(); }
@@ -307,25 +443,53 @@ namespace NeatWindows
             });
         }
 
-        // Null for no keys. Returns what is wrong with them, or null.
-        public string Set(int[] codes)
+        // What the user should know about these keys, or empty.
+        public string Note { get; private set; }
+
+        static bool IsModifier(int c) { return c >= 0x10 && c <= 0x12 || c == 0x5B || c == 0x5C || c >= 0xA0 && c <= 0xA5; }
+
+        // Null for no keys.
+        public void Set(int[] codes)
         {
             if (on) UnregisterHotKey(window.Handle, 1);
             on = false;
-            if (codes == null) return null;
-            int modifiers = 0x4000 /* not again while held */, key = 0;
-            foreach (int c in codes)
-                if (c == 0x12 || c == 0xA4 || c == 0xA5) modifiers |= 1;
-                else if (c == 0x11 || c == 0xA2 || c == 0xA3) modifiers |= 2;
-                else if (c == 0x10 || c == 0xA0 || c == 0xA1) modifiers |= 4;
-                else if (c == 0x5B || c == 0x5C) modifiers |= 8;
-                else if (key != 0) return "Use one key together with Ctrl, Alt, Shift or Win.";
-                else key = c;
-            if (key == 0) return "Add a key such as A or Space: Ctrl, Alt, Shift and Win alone are not enough here.";
-            if ((modifiers & 0xB) == 0 /* at most Shift */ && !(key >= 0x70 && key <= 0x87)) return "Use Ctrl, Alt or Win with it. Else you could not type this letter or sign any more.";
-            on = RegisterHotKey(window.Handle, 1, modifiers, key);
-            return on ? null : "Another program or Windows uses these keys. Choose others.";
+            if (watch != null) watch.Dispose();
+            watch = null;
+            Note = "";
+            if (codes == null) return;
+            int[] others = codes.Where(c => !IsModifier(c)).ToArray();
+            int modifiers = 0;
+            foreach (int c in codes) modifiers |= c == 0x12 ? 1 : c == 0x11 ? 2 : c == 0x10 ? 4 : c == 0x5B ? 8 : 0;
+            // Windows cannot tell the left and the right one apart, and knows no mouse buttons here.
+            if (others.Length == 1 && others[0] >= 8 && codes.All(c => c < 0xA0 && c != 0x5C || c > 0xA5))
+            {
+                on = RegisterHotKey(window.Handle, 1, modifiers | 0x4000 /* not again while held */, others[0]);
+                if (on)
+                {
+                    if ((modifiers & 0xB) == 0 /* at most Shift */ && Types(others[0])) Note = "While you use this key here, you cannot type it anywhere else.";
+                    return;
+                }
+                Note = "Windows or another program uses these keys too, so both will react.";
+            }
+            else Note = others.Length == 0 ? "Press and let go. The program in front gets these keys too." : "The program in front gets these keys too.";
+            // Without another key it could still become Ctrl + C, so then only when they are let go.
+            bool late = others.Length == 0;
+            down = clicked = false;
+            HotkeyWatch mine = null;
+            mine = watch = new HotkeyWatch(() => codes, (now, lasted) =>
+            {
+                if (watch != mine) return;
+                if (late ? !now && lasted >= 0 && lasted < 700 && !clicked : now) pressed();
+            }, () =>
+            {
+                bool held = HotkeyWatch.Held(codes);
+                if (held && !down) clicked = false;
+                if (held && new[] { 1, 2, 4, 5, 6 }.Any(b => (Native.GetAsyncKeyState(b) & 0x8000) != 0)) clicked = true;
+                down = held;
+            });
         }
+
+        static bool Types(int c) { return c == 8 || c == 9 || c == 0x0D || c >= 0x20 && c <= 0x28 || c == 0x2E || c >= 0x30 && c <= 0x5A || c >= 0x60 && c <= 0x6F || c >= 0xBA && c <= 0xE2; }
 
         public void Dispose()
         {
