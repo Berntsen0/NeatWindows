@@ -9,7 +9,7 @@ $repo = Split-Path $PSScriptRoot
 if ($prepare) {
     if (Test-Path $files) { Remove-Item $files -Recurse -Force }
     $copy = "$files\source"; New-Item -ItemType Directory $copy | Out-Null
-    foreach ($f in 'win10', 'win11', 'setup', 'pictures') { Copy-Item "$repo\$f" $copy -Recurse }
+    foreach ($f in 'win10', 'win11', 'setup', 'pictures', 'voices', 'assistant') { Copy-Item "$repo\$f" $copy -Recurse }
     Copy-Item "$repo\*.cs", "$repo\build.ps1", "$repo\build-setup.ps1" $copy
     $main = [IO.File]::ReadAllText("$copy\NeatWindows.cs") -replace 'AssemblyVersion\("[\d.]+"\)', 'AssemblyVersion("99.0.0.0")'
     [IO.File]::WriteAllText("$copy\NeatWindows.cs", $main)

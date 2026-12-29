@@ -23,7 +23,7 @@ using Forms = System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("NeatWindows")]
 [assembly: System.Reflection.AssemblyProduct("NeatWindows")]
-[assembly: System.Reflection.AssemblyVersion("0.7.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.8.0.0")]
 
 namespace NeatWindows
 {
