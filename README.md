@@ -37,6 +37,7 @@ Some of what NeatWindows does is also what harmful programs do, so here is what,
 | Reads other programs' notifications and turns off their banners, only while the dots are on | To show dots instead. The banners come back when it exits | [WindowsNotes.cs](WindowsNotes.cs) |
 | If you run it as administrator: starts itself again with the ordinary rights that Explorer has | Windows does not let you drop icons on a program that has more rights than Explorer | [Rights.cs](Rights.cs) |
 | Asks for administrator rights when you put an icon from the desktop of all users in a folder, take it out or delete it | Only an administrator can hide or show those. If you say no, the icon stays as it is | [DesktopFiles.cs](DesktopFiles.cs) |
+| Reads the company name in a program, and Windows' own list of games | To suggest a name such as "Games" for a new folder | [Naming.cs](Naming.cs) |
 | Runs scripts that you put in a script widget | You choose the script, and it runs with your rights | [WidgetViews.cs](WidgetViews.cs) |
 
 Keys you press in other programs are not recorded. Your settings, the names of the files in your folders, and what you write in notes and lists are kept unencrypted in `config.json` beside the program, with copies in `backups`. None of it is sent.

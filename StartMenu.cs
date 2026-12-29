@@ -73,9 +73,6 @@ namespace NeatWindows
         [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr window, ref Data data);
         [DllImport("user32.dll")] static extern bool LockWorkStation();
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-        [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
-        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Box box);
 
         public static readonly string[] Styles = { "normal", "clear", "blur", "glass" };
         const double MenuWidth = 320, MenuHeight = 640, Edge = 24 /* room for the glass' shadow */, Gap = 8, Round = 24, Rail = 48;
@@ -120,7 +117,8 @@ namespace NeatWindows
             Native.HideFromAltTab(this);
 
             Forms.Screen screen = byMouse ? Forms.Screen.FromPoint(Forms.Cursor.Position) : Forms.Screen.PrimaryScreen;
-            pane = Place(screen, glass);
+            Rect room = Taskbar.Room(screen);
+            pane = Place(room, screen, glass);
             ResourceDictionary resources = ListLook(ink, faint, hover, chosen);
             Resources.MergedDictionaries.Add(resources);
 
@@ -154,7 +152,6 @@ namespace NeatWindows
                 // Down to the edge of the monitor, for when the taskbar leaves and the menu moves down.
                 captured.Height = Math.Max(captured.Height, screen.Bounds.Bottom / global::NeatWindows.Glass.Scale() - captured.Top);
                 BitmapSource behind = global::NeatWindows.Glass.Capture(captured);
-                root.Margin = new Thickness(Edge);
                 root.Children.Add(new Border
                 {
                     CornerRadius = new CornerRadius(Round), Background = Theme.Frozen(tint),
@@ -165,22 +162,26 @@ namespace NeatWindows
                 paint();
                 repaint = paint;
                 root.Children.Add(holder);
-                Left = pane.Left - Edge;
-                Top = pane.Top - Edge;
-                Width = pane.Width + 2 * Edge;
-                Height = pane.Height + 2 * Edge;
             }
             else
             {
                 byte alpha = (byte)(style == "clear" ? (dark ? 70 : 90) : (dark ? 150 : 165));
                 root.Children.Add(new Border { Background = Theme.Frozen(Theme.Alpha(tint, alpha)) });
-                Left = pane.Left;
-                Top = pane.Top;
-                Width = pane.Width;
-                Height = pane.Height;
             }
             root.Children.Add(body);
             Content = root;
+            Action settle = () =>
+            {
+                // The shadow of glass needs more room, but not on the taskbar: it would take the clicks there.
+                Rect all = pane;
+                if (glass) { all.Inflate(Edge, Edge); all.Intersect(room); }
+                root.Margin = new Thickness(pane.Left - all.Left, pane.Top - all.Top, all.Right - pane.Right, all.Bottom - pane.Bottom);
+                Left = all.Left;
+                Top = all.Top;
+                Width = all.Width;
+                Height = all.Height;
+            };
+            settle();
 
             SourceInitialized += delegate
             {
@@ -202,15 +203,14 @@ namespace NeatWindows
             PreviewKeyDown += Keys;
 
             // A taskbar that hides itself comes and goes while the menu is open: stay next to it.
-            double around = glass ? Edge : 0;
             follow.Tick += delegate
             {
                 if (age.ElapsedMilliseconds <= Settling) TakeKeyboard();
-                Rect now = Place(screen, glass);
-                if (now == pane) return;
-                pane = now;
-                Top = now.Top - around;
-                Height = now.Height + 2 * around;
+                Rect now = Taskbar.Room(screen);
+                if (now == room) return;
+                room = now;
+                pane = Place(room, screen, glass);
+                settle();
                 if (repaint != null) repaint();
             };
             follow.Start();
@@ -229,37 +229,13 @@ namespace NeatWindows
             Close();
         }
 
-        // Where the menu goes, in WPF units: by the Start button, on the monitor in use.
-        static Rect Place(Forms.Screen screen, bool glass)
+        // Where the menu goes, in WPF units: by the Start button.
+        static Rect Place(Rect room, Forms.Screen screen, bool glass)
         {
-            double scale = global::NeatWindows.Glass.Scale(), gap = glass ? Gap : 0;
-            System.Drawing.Rectangle work = screen.WorkingArea, bar = TaskbarOn(screen);
-            // A taskbar that hides itself is not left out of the work area. While it shows, stay clear of it.
-            bool atTop = work.Y > screen.Bounds.Y;
-            if (bar.Width > bar.Height && bar.Height > 8)
-            {
-                if (bar.Top <= screen.Bounds.Top) { atTop = true; work = System.Drawing.Rectangle.FromLTRB(work.Left, Math.Max(work.Top, bar.Bottom), work.Right, work.Bottom); }
-                else work = System.Drawing.Rectangle.FromLTRB(work.Left, work.Top, work.Right, Math.Min(work.Bottom, bar.Top));
-            }
-            var area = new Rect(work.X / scale, work.Y / scale, work.Width / scale, work.Height / scale);
-            double height = Math.Min(MenuHeight, area.Height - 2 * gap);
-            double left = area.Left + gap;
-            if (Platform.StartInMiddle) left = area.Left + Math.Max(gap, (area.Width - MenuWidth) / 2);
-            return new Rect(left, atTop ? area.Top + gap : area.Bottom - height - gap, MenuWidth, height);
-        }
-
-        // The part of this monitor's taskbar that is on screen now.
-        static System.Drawing.Rectangle TaskbarOn(Forms.Screen screen)
-        {
-            foreach (string cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
-                for (IntPtr h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, cls, null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, cls, null))
-                {
-                    Box b;
-                    if (!GetWindowRect(h, out b)) continue;
-                    var seen = System.Drawing.Rectangle.Intersect(screen.Bounds, System.Drawing.Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom));
-                    if (seen.Width > 8 && seen.Height > 8) return seen;
-                }
-            return System.Drawing.Rectangle.Empty;
+            double gap = glass ? Gap : 0, height = Math.Min(MenuHeight, room.Height - 2 * gap), left = room.Left + gap;
+            if (Platform.StartInMiddle) left = room.Left + Math.Max(gap, (room.Width - MenuWidth) / 2);
+            bool atTop = room.Top > screen.Bounds.Top / global::NeatWindows.Glass.Scale();   // the taskbar
+            return new Rect(left, atTop ? room.Top + gap : room.Bottom - height - gap, MenuWidth, height);
         }
 
         static string Hex(Brush b) { return ((SolidColorBrush)b).Color.ToString(); }

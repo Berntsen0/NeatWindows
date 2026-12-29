@@ -389,7 +389,27 @@ namespace NeatWindows
                 if (view != null) view.Dismiss();
                 foreach (Tile t in tiles) t.ToSavedPlace();
                 widgets.ToSavedPlaces();
+                Spread();
             }));
+        }
+
+        // Folders and widgets whose monitor is gone were pulled to the edge of another one, perhaps on top of each other. Those
+        // that lie on something go to the nearest free place, and so does a new folder. Call it after placing all of them again.
+        void Spread(Tile added = null)
+        {
+            widgets.Spread();
+            List<Tile> pulled = tiles.Where(t => t == added || DeskGrid.Away(t, t.Folder.x, t.Folder.y)).ToList();
+            List<Rect> placed = tiles.Except(pulled).Select(t => t.Box).Concat(widgets.Boxes()).ToList();
+            foreach (Tile t in pulled)
+            {
+                if (DeskGrid.Taken(t.Box, placed)) ToFreeCell(t, placed);
+                placed.Add(t.Box);
+            }
+        }
+
+        static void ToFreeCell(Tile t, List<Rect> placed)
+        {
+            t.MoveTo(DeskGrid.Free(t.Box.TopLeft, t.Box.Size, AreaFor(t, t.Box.TopLeft), r => DeskGrid.Taken(r, placed)));
         }
 
         // Windows was switched between dark and light.
@@ -403,6 +423,7 @@ namespace NeatWindows
                 if (Theme.Dark == was) return;
                 foreach (Tile t in tiles) t.Restyle();
                 widgets.Restyle();
+                Spread();
                 if (settings != null) settings.Reload();
             }));
         }
@@ -496,6 +517,7 @@ namespace NeatWindows
             if (config.realIcons) foreach (Folder f in config.folders) Shortcuts.Write(f, false);
             foreach (Folder f in config.folders) AddTile(f);
             widgets.Load();
+            Spread();
             Shortcuts.Clean(config);
             // Only for the normal config, so test copies leave the menu alone.
             if (IsNormalConfig)
@@ -658,7 +680,7 @@ namespace NeatWindows
         // The places of the closed folders, so that widgets are not put on them.
         public IEnumerable<Rect> FolderBoxes()
         {
-            return tiles.Select(t => new Rect(t.Left, t.Top, t.Width, t.Height));
+            return tiles.Select(t => t.Box);
         }
 
         public void Log(string what)
@@ -675,6 +697,7 @@ namespace NeatWindows
             Theme.Use(config.look);
             foreach (Tile t in tiles) t.Restyle();
             widgets.Restyle();
+            Spread();
             SaveSoon();
         }
 
@@ -811,7 +834,7 @@ namespace NeatWindows
             if (!down)
             {
                 // While this thread is busy for a moment, a quick press is over before it can look at the keys.
-                if (!settled && lasted >= config.holdMs && DesktopLayer.Focused) Reveal();
+                if (!settled && lasted >= config.holdMs && DesktopLayer.Free) Reveal();
                 settled = false;
             }
             Tick();
@@ -842,7 +865,7 @@ namespace NeatWindows
                 if (heldSince < 0)
                 {
                     heldSince = now;
-                    if (!DesktopLayer.Focused) blocked = settled = true;   // the user is in some app, not at the desktop
+                    if (!DesktopLayer.Free) blocked = settled = true;   // the user is in some app, not at the desktop
                 }
                 if (!blocked && HotkeyWatch.OthersDown(keys))
                 {
@@ -928,12 +951,13 @@ namespace NeatWindows
             foreach (Tile t in tiles) t.RefreshPreview();
         }
 
-        void AddTile(Folder f)
+        Tile AddTile(Folder f)
         {
             Tile t = new Tile(f, this);
             tiles.Add(t);
             if (visible) t.FadeIn();
             else t.WarmUp();
+            return t;
         }
 
         public void SelectTile(Tile chosen)
@@ -970,18 +994,13 @@ namespace NeatWindows
         // Puts each moved folder in a cell of its own, and remembers the places.
         public void EndDrag()
         {
-            var placed = tiles.Where(t => !dragged.ContainsKey(t)).Select(t => new Rect(t.Left, t.Top, t.Width, t.Height)).Concat(widgets.Boxes()).ToList();
+            List<Rect> placed = tiles.Where(t => !dragged.ContainsKey(t)).Select(t => t.Box).Concat(widgets.Boxes()).ToList();
             foreach (Tile t in dragged.Keys)
             {
-                var at = new Point(t.Left, t.Top);
-                Point cell = DeskGrid.Free(at, new Size(t.Width, t.Height), AreaFor(t, at), r =>
-                {
-                    r.Inflate(-1, -1);   // neighbours may touch
-                    return placed.Any(p => p.IntersectsWith(r));
-                });
-                t.Left = t.Folder.x = cell.X;
-                t.Top = t.Folder.y = cell.Y;
-                placed.Add(new Rect(cell.X, cell.Y, t.Width, t.Height));
+                ToFreeCell(t, placed);
+                t.Folder.x = t.Left;
+                t.Folder.y = t.Top;
+                placed.Add(t.Box);
             }
             dragged.Clear();
             Save();
@@ -1606,14 +1625,13 @@ namespace NeatWindows
 
         void NewFolder(System.Drawing.Point at)
         {
-            // At that place, unless it is on the taskbar or on top of another folder.
-            Folder folder = Forms.Screen.FromPoint(at).WorkingArea.Contains(at) && !FolderNear(at, Theme.Look.tileSize)
-                ? Add(FreeName(), at) : AddFolder();
+            // At that place, unless it is on the taskbar.
+            Folder folder = Forms.Screen.FromPoint(at).WorkingArea.Contains(at) ? Add(FreeName(), at) : AddFolder();
             Reveal();
             OpenView(folder, Forms.Cursor.Position);
         }
 
-        // px: where the middle of its icon goes, in screen pixels.
+        // px: where the middle of its icon goes, in screen pixels. It ends up on the screen and not on top of something else.
         Folder Add(string name, System.Drawing.Point px)
         {
             double scale;
@@ -1621,9 +1639,12 @@ namespace NeatWindows
             Point middle = Tile.PictureMiddle(Theme.Look);
             Folder folder = new Folder { id = Config.NewId(), name = name, x = px.X / scale - middle.X, y = px.Y / scale - middle.Y, apps = new List<string>() };
             config.folders.Add(folder);
+            Tile tile = AddTile(folder);
+            Spread(tile);
+            folder.x = tile.Left;
+            folder.y = tile.Top;
             if (config.realIcons) Shortcuts.Write(folder, false);
             Save();
-            AddTile(folder);
             return folder;
         }
 

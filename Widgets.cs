@@ -670,6 +670,19 @@ namespace NeatWindows
             }
         }
 
+        // Those that were pulled in from a monitor that is gone, and now lie on something, go to the nearest free place.
+        public void Spread()
+        {
+            foreach (WidgetWindow w in windows.Where(w => DeskGrid.Away(w, w.Widget.x, w.Widget.y)))
+            {
+                var box = new Rect(w.Left, w.Top, w.Width, w.Height);
+                if (!DeskGrid.Taken(box, Boxes(w).Concat(Owner.FolderBoxes()))) continue;
+                Point to = FreeSpot(box.TopLeft, box.Size, w);
+                w.Left = to.X;
+                w.Top = to.Y;
+            }
+        }
+
         // Builds them again if the general look changed.
         public void Restyle()
         {
@@ -814,13 +827,7 @@ namespace NeatWindows
         {
             Rect area = Ui.WorkAreaAt(window, new Point(at.X + size.Width / 2, at.Y + size.Height / 2));
             var taken = Boxes(window).Concat(Owner.FolderBoxes()).ToList();
-            return DeskGrid.Free(at, size, Cell, area, r => Overlaps(r, taken));
-        }
-
-        static bool Overlaps(Rect r, List<Rect> taken)
-        {
-            r.Inflate(-1, -1);   // neighbours may touch
-            return taken.Any(p => p.IntersectsWith(r));
+            return DeskGrid.Free(at, size, Cell, area, r => DeskGrid.Taken(r, taken));
         }
 
         // New widgets fill the main screen from the top right, downwards and then to the left; folders start top left.
@@ -834,7 +841,7 @@ namespace NeatWindows
                 for (double y = area.Top; y + size.Height <= area.Bottom; y += Cell.Height)
                 {
                     var box = new Rect(new Point(x, y), size);
-                    if (!Overlaps(box, taken)) return box.TopLeft;
+                    if (!DeskGrid.Taken(box, taken)) return box.TopLeft;
                 }
             return new Point(Math.Max(area.Left, area.Right - size.Width), area.Top);   // full: on top of another
         }

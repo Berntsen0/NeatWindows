@@ -121,13 +121,62 @@ public static class DesktopView
         }
     }
 
+    // ---- Real pixels. Explorer places its icons in those, and a mouse hook gets them. Windows tells a program that knows
+    // one scaling, as this one, other numbers for a monitor with another scaling.
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int left, top, right, bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int size; public RECT monitor, work; public int flags; }
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, int flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT p);
+
+    // Does something while Windows tells this thread the real pixels.
+    static void InReal(Action action)
+    {
+        IntPtr old = IntPtr.Zero;
+        try { old = SetThreadDpiAwarenessContext(new IntPtr(-3 /* PER_MONITOR_AWARE */)); }
+        catch (EntryPointNotFoundException) { }   // Windows 10 before version 1607
+        try { action(); }
+        finally { if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+    }
+
+    static RECT Area(IntPtr monitor)
+    {
+        var info = new MONITORINFO { size = Marshal.SizeOf(typeof(MONITORINFO)) };
+        GetMonitorInfo(monitor, ref info);
+        return info.monitor;
+    }
+
+    static POINT Map(POINT p, RECT from, RECT to)
+    {
+        if (from.right == from.left || from.bottom == from.top) return p;
+        p.x = to.left + (p.x - from.left) * (to.right - to.left) / (from.right - from.left);
+        p.y = to.top + (p.y - from.top) * (to.bottom - to.top) / (from.bottom - from.top);
+        return p;
+    }
+
+    // Real pixels as this program counts them.
+    public static POINT FromReal(POINT p)
+    {
+        IntPtr monitor = IntPtr.Zero;
+        var real = new RECT();
+        InReal(() => { monitor = MonitorFromPoint(p, 2 /* NEAREST */); real = Area(monitor); });
+        return Map(p, real, Area(monitor));
+    }
+
+    // A place on the screen as a place in the list of icons.
+    public static POINT ToList(POINT p)
+    {
+        IntPtr monitor = MonitorFromPoint(p, 2 /* NEAREST */);
+        RECT ours = Area(monitor);
+        InReal(() => { p = Map(p, ours, Area(monitor)); ScreenToClient(List(), ref p); });
+        return p;
+    }
 
     // Same as Move, but in screen pixels.
     public static bool MoveToScreen(string path, int x, int y)
     {
-        POINT p = new POINT { x = x, y = y };
-        ScreenToClient(List(), ref p);
+        POINT p = ToList(new POINT { x = x, y = y });
         return Move(path, p.x, p.y);
     }
 
@@ -137,9 +186,10 @@ public static class DesktopView
         p = new POINT();
         Icon icon = Icons().Find(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
         if (icon == null) return false;
-        p.x = icon.X;
-        p.y = icon.Y;
-        return ClientToScreen(List(), ref p);
+        var at = new POINT { x = icon.X, y = icon.Y };
+        InReal(() => ClientToScreen(List(), ref at));
+        p = FromReal(at);
+        return true;
     }
 
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint message, IntPtr wp, IntPtr lp);

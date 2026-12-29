@@ -375,6 +375,14 @@ namespace NeatWindows
             if (PresentationSource.FromVisual(this) != null) KeepOnScreen();
         }
 
+        public Rect Box { get { return new Rect(Left, Top, Width, Height); } }
+
+        public void MoveTo(Point at)
+        {
+            Left = at.X;
+            Top = at.Y;
+        }
+
         // Pulls the tile back if its monitor is gone.
         public void KeepOnScreen()
         {

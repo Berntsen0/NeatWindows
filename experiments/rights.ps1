@@ -1,6 +1,6 @@
-# Starts NeatWindows as administrator and drags a dummy icon onto a folder. Run this as administrator, on a PC
-# where Windows' administrator question (UAC) is on: elsewhere everything has the same rights and nothing is tested.
-#   .\build.ps1 -out .\experiments\NeatWindows-test.exe
+# Starts NeatWindows as administrator and drags a dummy icon onto a folder. "test.ps1 rights -vm" does it all.
+# By hand: run it as administrator, on a PC where Windows' administrator question (UAC) is on. Elsewhere everything has
+# the same rights and nothing is tested.
 # -old: a build from before Rights.cs, to see that the drop does fail there.
 param([string]$exe = "$PSScriptRoot\NeatWindows-test.exe", [string]$old, [string]$view = "$PSScriptRoot\..\DesktopView.cs")
 $ErrorActionPreference = 'Stop'
@@ -25,6 +25,12 @@ public static class In {
 "@
 [In]::SetProcessDPIAware() | Out-Null
 . "$PSScriptRoot\desktop.ps1"
+# In the VM this is started with ordinary rights, and starts itself again as administrator.
+if ($env:NEATWINDOWS_ANSWERS -and -not [In]::Elevated($PID)) {
+  $log = "$env:TEMP\neatwindows-rights.txt"; Set-Content $log ''; Expect-Question 'yes'
+  $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"& '$PSCommandPath' -exe '$exe' -view '$view' *> '$log'`""
+  $p.WaitForExit(); $said = @(Get-Content $log); $said; exit $(if ($said -contains 'all ok') { 0 } elseif ($said -like 'SKIPPED*') { 2 } else { 1 })
+}
 $explorer = (Get-Process explorer | Select-Object -First 1).Id
 if (-not [In]::Elevated($PID) -or [In]::Elevated($explorer)) { 'SKIPPED: run this as administrator, with UAC on'; exit 2 }
 $desk = [Environment]::GetFolderPath('Desktop'); $dummy = "$desk\zz NW dummy.lnk"
@@ -47,7 +53,7 @@ function Drop {
   [DesktopView]::ClientToScreen([DesktopView]::List(), [ref]$p) | Out-Null
   [In]::SetCursorPos($p.x, $p.y) | Out-Null; Start-Sleep -Milliseconds 150; Button 2; Button 4; Start-Sleep -Milliseconds 800
   [In]::keybd_event(0x87, 0, 0, 0); Start-Sleep -Milliseconds 700; [In]::keybd_event(0x87, 0, 2, 0); Start-Sleep -Milliseconds 300
-  $to = New-Object DesktopView+POINT; $to.x = 646; $to.y = 542
+  $to = New-Object DesktopView+POINT; $to.x, $to.y = Px 646 542
   if ([DesktopView]::WindowFromPoint($to) -eq [DesktopView]::List()) { throw 'the folder is not shown' }
   if ([DesktopView]::OnlySelected() -ne $dummy) { throw 'other icons are selected; not dragging' }
   Button 2

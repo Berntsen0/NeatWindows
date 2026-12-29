@@ -14,6 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace NeatWindows
@@ -41,7 +42,7 @@ namespace NeatWindows
             lastWindow = h;
         }
 
-        const double PanelWidth = 320, Edge = 24 /* room for the shadow */, Round = 30;
+        const double PanelWidth = 320, Edge = 24 /* room for the shadow */, Gap = 10 /* to the taskbar and the edge of the screen */, Round = 30;
         static readonly Brush White = Theme.Frozen(Colors.White);
         static readonly Brush Soft = Theme.Frozen(Color.FromArgb(170, 255, 255, 255));
         static readonly Brush Pane = Theme.Frozen(Color.FromArgb(30, 255, 255, 255));
@@ -55,6 +56,8 @@ namespace NeatWindows
         readonly StackPanel body = new StackPanel { Margin = new Thickness(14) };
         BitmapSource behind;          // the screen where the panel is, as it was just before it opened
         Rect captured;                // where that picture is, in WPF units
+        Rect room = Taskbar.Room(Forms.Screen.PrimaryScreen);
+        readonly DispatcherTimer follow = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(50) };
         long chosen;                  // the layout last picked here
         bool closing;
 
@@ -70,16 +73,15 @@ namespace NeatWindows
             Topmost = true;
             UseLayoutRounding = true;
             FontFamily = new FontFamily("Segoe UI");
-            Width = PanelWidth + 2 * Edge;
+            Width = Edge + PanelWidth + Gap;
             SizeToContent = SizeToContent.Height;
             Resources.MergedDictionaries.Add(styles);
             Native.HideFromAltTab(this);
 
-            Rect area = SystemParameters.WorkArea;
-            Left = area.Right - Width + Edge - 10;
-            Top = area.Bottom - 500;   // put right as soon as the height is known
-            captured = new Rect(area.Right - 10 - PanelWidth - Glass.Spill, area.Top,
-                PanelWidth + 2 * Glass.Spill, area.Height - 10 + Glass.Spill);
+            Left = room.Right - Width;
+            Top = room.Bottom - 500;   // put right as soon as the height is known
+            captured = new Rect(room.Right - Gap - PanelWidth - Glass.Spill, room.Top,
+                PanelWidth + 2 * Glass.Spill, room.Height - Gap + Glass.Spill);
             behind = Glass.Capture(captured);   // null when the screen is locked: plain dark glass
 
             CityWeather(owner.Config.taskbar.city);
@@ -87,7 +89,8 @@ namespace NeatWindows
             Network();
             Languages();
 
-            var root = new Grid { Margin = new Thickness(Edge) };
+            // No shadow on the taskbar: it would take the clicks there.
+            var root = new Grid { Margin = new Thickness(Edge, Edge, Gap, Gap) };
             root.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(Round), Background = Theme.Frozen(Color.FromRgb(30, 30, 36)),
@@ -97,27 +100,34 @@ namespace NeatWindows
             root.Children.Add(body);
             Content = root;
 
-            SizeChanged += delegate
+            SizeChanged += delegate { Settle(); };
+            // A taskbar that hides itself can still be coming up, or come up later. The panel goes out of its way, and does not
+            // go back when it leaves: that would move the panel under the mouse.
+            follow.Tick += delegate
             {
-                Top = area.Bottom - ActualHeight + Edge - 10;
-                PaintGlass(ActualHeight - 2 * Edge);
+                Rect now = Rect.Intersect(room, Taskbar.Room(Forms.Screen.PrimaryScreen));
+                if (now == room || now.IsEmpty) return;
+                room = now;
+                Settle();
             };
+            follow.Start();
             Loaded += delegate { BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))); };
             // Only going somewhere else closes it.
             Deactivated += delegate { Dismiss(); };
             Native.WhenLeft(this, Dismiss);
-            Closing += delegate { closing = true; };
+            Closing += delegate { closing = true; follow.Stop(); };
             KeyDown += (s, e) => { if (e.Key == Key.Escape) Dismiss(); };
         }
 
         public void Dismiss() { if (!closing) Close(); }
 
-        // ---- The glass
-
-        void PaintGlass(double height)
+        // In the corner by the clock.
+        void Settle()
         {
-            Rect area = SystemParameters.WorkArea;
-            var pane = new Rect(area.Right - 10 - PanelWidth, area.Bottom - 10 - height, PanelWidth, Math.Max(0, height));
+            Left = room.Right - Width;
+            Top = room.Bottom - ActualHeight;
+            double height = Math.Max(0, ActualHeight - Edge - Gap);
+            var pane = new Rect(room.Right - Gap - PanelWidth, room.Bottom - Gap - height, PanelWidth, height);
             Glass.Paint(glass, behind, captured, pane, Round, Color.FromArgb(105, 22, 24, 32));
         }
 

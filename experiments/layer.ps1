@@ -125,6 +125,15 @@ try {
   # Win+D
   [In]::keybd_event(0x5B,0,0,[IntPtr]::Zero); Key 0x44; [In]::keybd_event(0x5B,0,2,[IntPtr]::Zero); Start-Sleep -Milliseconds 700
   Key 0x87; Check 'hotkey works after Win+D' { [In]::At($free[0], $free[1]) -eq $app.Id }
+  To $bare; Gone; $empty = Get-EmptyTaskbar; Click $empty $desktop
+  Check 'the taskbar is in front after a click on it' { [Desk]::FrontClass() -eq 'Shell_TrayWnd' }
+  To $bare; Key 0x87; Check 'hotkey works then too' { [In]::At($free[0], $free[1]) -eq $app.Id }
+  # Windows' own menu of an icon. On Windows 11 it has the front
+  Show-Icons; $icon = "$desk\zz NW icon.txt"; 'x' | Set-Content $icon; $at = New-Object DesktopView+POINT
+  if (-not (WaitFor { [DesktopView]::FindOnScreen($icon, [ref]$at) })) { throw 'the icon did not come' }
+  To $bare; Gone; Click @(($at.x + 30), ($at.y + 30)) $desktop 8 16; Start-Sleep -Milliseconds 900
+  Key 0x87; Check 'and while the menu of an icon is open' { [In]::At($free[0], $free[1]) -eq $app.Id }
+  Key 27; Remove-FromDesktop $icon; Restore-Icons
   }
   else {
 
@@ -250,7 +259,7 @@ try {
   foreach ($k in 0x87, 0x5B, 0x44) { [In]::keybd_event($k,0,2,[IntPtr]::Zero) }
   if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 20 }
   Stop-App $app; if ($other) { Stop-Process -Id $other.Id -ErrorAction SilentlyContinue }
-  Remove-TestFiles
+  Remove-TestFiles; Restore-Icons
   Restore-Windows
 }
 "$($script:failed) failed, $([int]$clock.Elapsed.TotalSeconds) s"

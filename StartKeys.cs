@@ -14,15 +14,13 @@ namespace NeatWindows
     {
         delegate IntPtr Hook(int code, IntPtr w, IntPtr l);
         [StructLayout(LayoutKind.Sequential)] struct KeyInfo { public int vk, scan, flags, time; public IntPtr extra; }
-        [StructLayout(LayoutKind.Sequential)] struct Spot { public int x, y; }
-        [StructLayout(LayoutKind.Sequential)] struct MouseInfo { public Spot at; public uint data, flags, time; public IntPtr extra; }
+        [StructLayout(LayoutKind.Sequential)] struct MouseInfo { public DesktopView.POINT at; public uint data, flags, time; public IntPtr extra; }
 
         [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int type, Hook hook, IntPtr module, int thread);
         [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
         [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
         [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
-        [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 
         public static readonly IntPtr Ours = new IntPtr(0x4E58);   // marks the keys we send ourselves
@@ -128,8 +126,9 @@ namespace NeatWindows
                 if (message == 0x201 || message == 0x204 || message == 0x207)
                 {
                     lone = false;   // Win+click is not a tap
-                    IntPtr under = WindowFromPoint(info.at);
-                    if (message == down && Platform.IsStartButton(under, info.at.x, info.at.y))
+                    DesktopView.POINT at = DesktopView.FromReal(info.at);
+                    IntPtr under = DesktopView.WindowFromPoint(at);
+                    if (message == down && Platform.IsStartButton(under, at.x, at.y))
                     {
                         buttonDown = true;
                         // Without input of our own Windows may not let the menu take the keyboard.

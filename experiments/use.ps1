@@ -203,7 +203,9 @@ try {
   # New folder from a desktop icon; move an app into it; then empty it
   Start-Sleep -Milliseconds 500; $spot = IconAt $b; To $home0; Start-Process $exe -ArgumentList "`"$cfg`" --new `"$b`"" -Wait
   Check 'new folder made from an icon' { (Config).folders.Count -eq 2 -and (Hidden $b) }
-  Check 'in the place of that icon' { $f = (Config).folders[1]; $m = Px ($f.x + 46) ($f.y + 42); [math]::Abs($m[0] - $spot.x - 24 * $scale) -lt 10 * $scale -and [math]::Abs($m[1] - $spot.y - 24 * $scale) -lt 10 * $scale }
+  # As far as the screen has room: a folder is wider than an icon.
+  Check 'in the place of that icon' { $f = (Config).folders[1]; $m = Px ($f.x + 46) ($f.y + 42)
+    [math]::Abs($m[0] - [math]::Max(46 * $scale, $spot.x + 24 * $scale)) -lt 10 * $scale -and [math]::Abs($m[1] - [math]::Max(42 * $scale, $spot.y + 24 * $scale)) -lt 10 * $scale }
   Check 'and opens' { IsOpen }; Start-Sleep -Milliseconds 700; SendText '{ESC}'; WaitFor { -not (IsOpen) } | Out-Null
   Open; $f = (Config).folders[1]; Drag (Get-App 'Notepad') (Px ($f.x + 46) ($f.y + 42)); Start-Sleep -Milliseconds 300
   Check 'an app dragged onto another folder moves there' { $c = Config; $c.folders[1].apps.Count -eq 2 -and @($c.folders[0].apps | Where-Object { $_ -like '*notepad*' }).Count -eq 0 }
@@ -212,6 +214,11 @@ try {
   $script:id = $f.id; Open; Click (Get-App 'Notepad'); Key 0x11; Key 0x41; Key 0x41 $true; Key 0x11 $true; Start-Sleep -Milliseconds 600
   Drag (Get-App 'Notepad') @(300, 700)
   Check 'folder disappears with its last app' { (Config).folders.Count -eq 1 -and -not (Hidden $b) -and -not (IsOpen) }
+
+  # A new one where the mouse is: 80 beside another one, and a folder is 92 wide
+  $f = (Config).folders[0]; To (Px ($f.x + 46 + 80) ($f.y + 44)); Start-Process $exe -ArgumentList "`"$cfg`" --new" -Wait
+  Check 'a new folder never lies on another one' { $one, $two = (Config).folders; $two -and ([math]::Abs($one.x - $two.x) -ge 91 -or [math]::Abs($one.y - $two.y) -ge 118) }
+  Check 'but close to it, and opens' { $one, $two = (Config).folders; [math]::Abs($one.x - $two.x) -le 200 -and [math]::Abs($one.y - $two.y) -le 250 -and (IsOpen) }
   Check 'no errors logged' { -not (Test-Path "$cfg.errors.log") }
 } finally {
   [In]::mouse_event(4,0,0,0,[IntPtr]::Zero); foreach ($k in 0x87, 0x11) { [In]::keybd_event($k,0,2,[IntPtr]::Zero) }

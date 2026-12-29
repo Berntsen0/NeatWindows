@@ -20,8 +20,8 @@ $repo = Split-Path $PSScriptRoot
 $logs = Join-Path $env:TEMP 'neatwindows-tests'; New-Item -ItemType Directory -Force $logs | Out-Null
 $exe = "$PSScriptRoot\NeatWindows-test.exe"
 
-# Seconds it takes, whether this PC's own NeatWindows must be closed, and what it checks. Not here, because they
-# need more than a desktop: ask, rights (administrator), looks (pictures to look at), check-pc, hide-icon.
+# Seconds it takes, whether this PC's own NeatWindows must be closed, and what it checks. Not here: looks (makes pictures to
+# look at), check-pc and hide-icon.
 $tests = [ordered]@{
     'regress'     = 25, $false, 'hiding, following and restoring files, settings changed in the file, the Recycle Bin'
     'use'         = 50, $false, 'folders with the mouse and keyboard: open, search, sort, resize, rename, delete, launch'
@@ -33,11 +33,14 @@ $tests = [ordered]@{
     'doubleclick' = 45, $false, 'showing the folders by double-clicking the desktop'
     'start'       = 60, $false, 'our Start menu in each look: Windows key, Start button, Win+R, search'
     'dots'        = 45, $true, 'the notification dots, with a pretend Codex and Claude Code and a pretend editor'
-    'panel'       = 20, $false, 'the quick panel by the clock: opening and closing it. panel:lock is the lock of the keyboard layout: only in the VM'
+    'panel'       = 30, $true, 'the quick panel by the clock: opening and closing it. panel:icon is the main icon and its menu, panel:lock the lock of the keyboard layout: only in the VM'
     'banners'     = 20, $true, 'real notifications of a program: a dot instead of Windows'' banner, and putting that back'
     'network'     = 90, $false, 'files on a mapped drive and in a shared folder, and a server that stops answering. Uses the WebClient service'
     'widgets'     = 220, $true, 'widgets. Parts: show, content, cases, follow, bad, gallery, sets'
     'taskbar'     = 60, $true, 'the clear and blurred taskbar, and putting it back. taskbar:shell restarts Explorer: only in the VM'
+    'monitors'    = 60, $false, 'a second monitor that goes off and on or has another scaling: only in the VM. Parts: off, scaling'
+    'ask'         = 90, $false, 'icons for all users, which need an administrator: only in the VM. Parts: move, delete'
+    'rights'      = 40, $false, 'started as administrator, a folder still takes icons: only in the VM'
     'updates'     = 60, $true, 'the updater against a pretend GitHub. First: updates.ps1 -prepare'
 }
 
@@ -109,6 +112,14 @@ Remove-Item done -ErrorAction Ignore   # of the job before this one, which may h
     do {
         Start-Sleep 2
         Vbox guestcontrol $guest.vm stat @login 'C:\t\done' | Out-Null; $ended = $LASTEXITCODE -eq 0
+        # Windows asks for an administrator, and only keys from outside the VM can answer (Expect-Question in desktop.ps1).
+        if ($names -match '^(ask|rights)\b') {
+            Vbox guestcontrol $guest.vm copyfrom @login 'C:\t\answer' "$logs\answer" | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                $key = if ((Get-Content "$logs\answer") -eq 'no') { '31', 'b1' } else { '15', '95' }   # N or Y, with Alt
+                Vbox controlvm $guest.vm keyboardputscancode 38 $key[0] $key[1] b8 | Out-Null; Remove-Item "$logs\answer"
+            }
+        }
         # Without the old copy: an empty file does not replace it, and is no error either.
         if (Test-Path $out) { Remove-Item $out }; Vbox guestcontrol $guest.vm copyfrom @login 'C:\t\out.txt' $out | Out-Null
         if (Test-Path $out) {
@@ -193,6 +204,7 @@ if ($vm) {
     Invoke-GuestJob @"
 function Say-Updating { if (Get-Process TiWorker -ErrorAction Ignore) { 'NOTE  Windows in the VM is installing updates. Until that is done tests are slow, and one that fails says nothing.' } }
 Say-Updating
+`$env:NEATWINDOWS_ANSWERS = 'C:\t\answer'
 Get-Process NeatWindows-test -ErrorAction Ignore | Stop-Process -Force; Start-Sleep -Milliseconds 500
 Expand-Archive C:\t\nw.zip C:\t\nw -Force
 # Windows looks a new program over at its first start, which can take many seconds. Not during a test.

@@ -119,6 +119,11 @@ try {
   Check 'and the desktop is in front again' { Test-DesktopFront }
   Gone; Check 'the folders hide as usual' (-not (Shown))
 
+  $empty = Get-EmptyTaskbar; [In]::Click($empty[0], $empty[1], $false); [In]::To($bx, $by); Start-Sleep -Milliseconds 300
+  $bar = [Desk]::FrontClass(); Reveal; Start-Sleep -Milliseconds 250; [In]::Type('zebra', 0)
+  Check "typing works while the taskbar has the front ($bar)" { $bar -eq 'Shell_TrayWnd' -and (Typed) -ceq 'zebra' }
+  Close-Search; Check 'and Esc then gives it to the desktop' { Test-DesktopFront }; Gone
+
   Reveal; Start-Sleep -Milliseconds 250; [In]::Key(0x11, $false); [In]::Tap(0x42); [In]::Key(0x11, $true); Start-Sleep -Milliseconds 600
   Check 'a shortcut such as Ctrl+B is left alone' (-not (Open))
   Gone
@@ -168,13 +173,18 @@ try {
     if ([In]::SearchFront($app.Id)) { [In]::Tap(13) }
     Check $what { Test-NumbatFront }; Clear-Toasts; Stop-Numbat; Start-Sleep -Milliseconds 400
   }
+  $why = Show-Toast; $what = 'the hotkey works while a notification has the front'
   Start-Process $exe -ArgumentList "`"$cfg`" --search okapi" -Wait; if ([In]::SearchFront($app.Id)) { [In]::Tap(13) }
   Check 'a message says so if something cannot be started' { [Desk]::Front() -like "#32770 'NeatWindows' of NeatWindows*" }
-  if ([Desk]::Front() -like '#32770*') { [In]::Tap(13) }
+  if ([Desk]::Front() -like '#32770*') { [In]::Tap(13) }   # Windows then gives the front to a notification, and nobody but the user can take it back
+  if ($why) { "SKIPPED  $what`: $why" } else {
+    $t.Restart(); while ([Desk]::Front() -like '#32770*' -and $t.ElapsedMilliseconds -lt 3000) { Start-Sleep -Milliseconds 40 }; Start-Sleep -Milliseconds 200
+    $has = [Desk]::Front(); Reveal; Check "$what ($has)" { $has -like '*ShellExperienceHost*' -and (Shown) }
+    Clear-Toasts; [In]::Click($bx, $by, $false); Gone }
 
   Start-Process $exe -ArgumentList "`"$cfg`" --folder `"zz NW two`"" -Wait
   $t.Restart(); while (-not (Get-Panel) -and $t.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 500
-  [In]::Type('zebra', 10); Start-Sleep -Milliseconds 300; Shot 'not-in-folder'; if (Get-Panel) { [In]::Tap(13) }
+  if ([Desk]::GetForegroundWindow() -eq (Get-Panel)) { [In]::Type('zebra', 10); Start-Sleep -Milliseconds 300; Shot 'not-in-folder'; [In]::Tap(13) }
   Check 'from an opened folder, Enter searches everywhere' { (Typed) -ceq 'zebra' -and @(Found)[0] -eq 'Zebra notes.txt' }
   Check 'and that folder closes' { -not (Get-Panel) }
   Close-Search; Gone

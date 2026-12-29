@@ -47,11 +47,17 @@ namespace NeatWindows
             return host;
         }
 
-        static bool IsDesktop(IntPtr h)
+        static string ClassOf(IntPtr h)
         {
             var name = new StringBuilder(32);
             GetClassName(h, name, name.Capacity);
-            if (name.ToString() != "Progman" && name.ToString() != "WorkerW") return false;
+            return name.ToString();
+        }
+
+        static bool IsDesktop(IntPtr h)
+        {
+            string name = ClassOf(h);
+            if (name != "Progman" && name != "WorkerW") return false;
             uint shell, pid;
             GetWindowThreadProcessId(GetShellWindow(), out shell);
             GetWindowThreadProcessId(h, out pid);
@@ -69,11 +75,33 @@ namespace NeatWindows
             }
         }
 
+        static bool IsTaskbar(IntPtr h)
+        {
+            string name = ClassOf(h);
+            return name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd";
+        }
+
+        // Is no program in use, so that the hotkey is meant for the folders? When the last window is closed or minimized,
+        // Windows gives the front to the taskbar or to a notification that is on screen, and not to the desktop.
+        // On Windows 11 the menu of an icon has it too, and can keep it when nothing of that menu is to be seen any more. Its
+        // window belongs to the desktop's own thread.
+        public static bool Free
+        {
+            get
+            {
+                if (Focused) return true;
+                IntPtr h = GetForegroundWindow();
+                uint pid, shell, thread = GetWindowThreadProcessId(h, out pid);
+                return IsTaskbar(h) || thread != 0 && thread == GetWindowThreadProcessId(GetShellWindow(), out shell)
+                    || ClassOf(h) == "Windows.UI.Core.CoreWindow" && Native.ProgramOf(pid) == "ShellExperienceHost";
+            }
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         struct GuiInfo { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, MoveSize, Caret; public int Left, Top, Right, Bottom; }
         [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
 
-        // Is the desktop itself in use, with nothing there that takes text: no icon being renamed and no menu.
+        // Is the desktop itself in use, or the taskbar, with nothing there that takes text: no icon being renamed and no menu.
         // Can be asked on any thread.
         public static bool Bare
         {
@@ -81,12 +109,10 @@ namespace NeatWindows
             {
                 IntPtr h = GetForegroundWindow();
                 uint pid;
-                if (h == IntPtr.Zero || !IsDesktop(h)) return false;
+                if (h == IntPtr.Zero || !IsDesktop(h) && !IsTaskbar(h)) return false;
                 var info = new GuiInfo { Size = Marshal.SizeOf(typeof(GuiInfo)) };
                 if (!GetGUIThreadInfo(GetWindowThreadProcessId(h, out pid), ref info) || (info.Flags & 0x1C /* a menu is open */) != 0) return false;
-                var name = new StringBuilder(32);
-                GetClassName(info.Focus, name, name.Capacity);
-                return name.ToString() != "Edit";
+                return ClassOf(info.Focus) != "Edit";
             }
         }
 
@@ -98,13 +124,13 @@ namespace NeatWindows
         }
 
         // Call this before closing a window that was opened to start something. The one that was in front before gets the front
-        // back, or the desktop if that was a folder. If it is left to Windows, a notification that is on screen gets it, and
+        // back, or the desktop if that was a folder or the taskbar. If it is left to Windows, a notification on screen gets it, and
         // then no program that was just started can come to the front.
         public static void GiveBack(Window from, IntPtr before)
         {
             if (GetForegroundWindow() != new WindowInteropHelper(from).Handle) return;   // another one has it already
             AllowSetForegroundWindow(-1);   // any program
-            if (ours.Contains(before) || !SetForegroundWindow(before)) SetForegroundWindow(Host());
+            if (ours.Contains(before) || IsTaskbar(before) || !SetForegroundWindow(before)) SetForegroundWindow(Host());
         }
 
         // Pins a window to the desktop, whatever tries to raise it.
@@ -175,8 +201,15 @@ namespace NeatWindows
         // Needed before showing: "Show desktop" (Win+D) moves the desktop above other windows.
         public static void Place(Window w)
         {
-            IntPtr h = new WindowInteropHelper(w).EnsureHandle();
-            if (h != raised) SetWindowPos(h, Above(h), 0, 0, 0, 0, NoSize | NoMove | NoActivate);
+            IntPtr h = new WindowInteropHelper(w).EnsureHandle(), above = Above(h), was = raised;
+            if (h == raised) return;
+            SetWindowPos(h, above, 0, 0, 0, 0, NoSize | NoMove | NoActivate);
+            if (above != IntPtr.Zero || !Covered(w)) return;
+            // The desktop is in front of all apps. While another window has the focus, such as the menu of an icon on Windows 11,
+            // Windows can leave ours beneath it. One that was topmost and no longer is always comes above it.
+            raised = h;   // so that the hook lets it through
+            foreach (int to in new[] { -1 /* TOPMOST */, -2 /* NOTOPMOST */ }) SetWindowPos(h, new IntPtr(to), 0, 0, 0, 0, NoSize | NoMove | NoActivate);
+            raised = was;
         }
     }
 }

@@ -1,9 +1,12 @@
-# An icon for all users of the PC, put in a folder and taken out again: Windows has to ask for an administrator.
-# Run this without administrator rights, with UAC on, and answer each question as it says (also written to -signal).
-#   .\build.ps1 -out .\experiments\NeatWindows-test.exe
-param([string]$exe = "$PSScriptRoot\NeatWindows-test.exe", [string]$view = "$PSScriptRoot\..\DesktopView.cs", [string]$signal,
-    [ValidateSet('move', 'delete')][string]$part = 'move')
+# An icon for all users of the PC: Windows has to ask for an administrator. "test.ps1 ask -vm" answers the questions itself.
+# By hand: run it without administrator rights, with UAC on, and answer each question as it says.
+#   move     put in a folder and taken out again
+#   delete   deleted in the folder
+param([string]$exe = "$PSScriptRoot\NeatWindows-test.exe", [string]$view = "$PSScriptRoot\..\DesktopView.cs", [string]$part = 'move,delete')
 $ErrorActionPreference = 'Stop'
+$parts = @($part -split '[, ]+' | Where-Object { $_ })
+foreach ($p in $parts) { if ($p -notin 'move', 'delete') { "unknown part '$p'; use: move, delete"; exit 1 } }
+if ($parts.Count -gt 1) { $code = 0; foreach ($p in $parts) { & $PSCommandPath -exe $exe -view $view -part $p; if ($LASTEXITCODE) { $code = $LASTEXITCODE } }; exit $code }
 Add-Type -Path $view
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -31,7 +34,7 @@ function Send($more) { Start-Process $exe -ArgumentList "`"$cfg`" $more" -Wait }
 # Waits for the question and for its answer.
 function Answer($with) {   # yes or no
   if (-not (WaitFor { Get-Process consent -ErrorAction SilentlyContinue } 15000)) { throw 'Windows did not ask' }
-  Write-Host "Answer: $with"; if ($signal) { $with | Set-Content $signal }
+  Expect-Question $with
   if (-not (WaitFor { -not (Get-Process consent -ErrorAction SilentlyContinue) } 60000)) { throw 'nobody answered' }
 }
 New-Item -ItemType Directory $work | Out-Null
@@ -42,9 +45,8 @@ function As-Administrator($code) {
   $p.WaitForExit(30000) | Out-Null
 }
 # Start-Process only returns after the answer, so that is asked for beforehand.
-function Say($with) { Write-Host "Answer: $with"; if ($signal) { $with | Set-Content $signal } }
 $make = "`$s = (New-Object -ComObject WScript.Shell).CreateShortcut('$pub'); `$s.TargetPath = `"`$env:WINDIR\System32\charmap.exe`"; `$s.Save()"
-Say 'yes'; As-Administrator $make
+Expect-Question 'yes'; As-Administrator $make
 if (-not (Test-Path -LiteralPath $pub)) { throw 'the icon was not made' }
 $app = $null; $trash = @()
 function In-Bin { (New-Object -ComObject Shell.Application).Namespace(10).Items() | Where-Object { $_.Name -like 'zz NW public*' } | ForEach-Object { $_.Path } }
@@ -97,7 +99,7 @@ try {
 finally {
   [In]::mouse_event(4, 0, 0, 0, 0); Stop-App $app; Restore-Icons; Restore-Windows
   $trash = @(@($pub) + $trash | Where-Object { Test-Path -LiteralPath $_ })
-  if ($trash) { Say 'yes'; As-Administrator "Remove-Item -Force -LiteralPath '$($trash -join "','")'" }
+  if ($trash) { Expect-Question 'yes'; As-Administrator "Remove-Item -Force -LiteralPath '$($trash -join "','")'" }
   if (Test-Path -LiteralPath $pub) { Check 'the icon of the test is removed' $false }
   Remove-Item -LiteralPath $work -Recurse -Force
 }

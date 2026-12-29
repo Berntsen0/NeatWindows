@@ -30,6 +30,8 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 - A window on the desktop must be pinned with `DesktopLayer.Pin`, or it covers apps.
 - A new window gets no title, or one that starts with `NeatWindows `. The tests take any other tool window for the opened folder.
 - A window that takes the keyboard (`Native.TakeKeyboard`) also needs `Native.WhenLeft`, or it can stay open after Alt+Tab. If it starts something and closes, call `DesktopLayer.GiveBack` first, or that can stay behind a notification.
+- A mouse hook and Explorer's icon list count in real pixels, everything else in the scaling of the main monitor. Convert with `DesktopView.FromReal` and `ToList`, or clicks miss on a monitor with another scaling.
+- A window by the taskbar takes its place from `Taskbar.Room`. Windows does not leave a taskbar that hides itself out of the work area, so it would be covered.
 - Give every new `DispatcherTimer` the priority `DispatcherPriority.Normal`. The default one can come seconds late.
 - The window thread shows the folders and runs the animations, so it must never wait. Web requests and Windows' slow lists go on another thread.
 - A file can be on a server that is off, and then every question about it takes 20 seconds or more. Ask `Network.Away` first, look at it in `Network.Do`, and start it with `Network.Start`.
@@ -52,6 +54,7 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 | Right-click menus | `layer:menu grid` |
 | The bare desktop, window order, hotkey | `layer grid doubleclick` |
 | Dropping icons | `end-to-end` |
+| Places on the screen, mouse hooks, monitors | `monitors -vm` |
 | `Network.cs`, `Icons.cs`, starting files | `network use` |
 | Settings window, looks | `settings` |
 | Start menu | `start` |
@@ -61,8 +64,9 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 | `Notifications.cs`, `AgentSignals.cs` | `dots`. `-vm` also tests the dot of Claude Code |
 | `WindowsNotes.cs` | `banners dots -vm` |
 | `QuickPanel.cs`, `KeyboardLock.cs` | `panel panel:lock -vm` |
+| The icon by the clock and its menu | `panel:icon` |
 | `Updates.cs`, `Install.cs`, `setup\` | `updates`, prepared as its first lines say |
-| `Rights.cs`, icons for all users | `rights.ps1` and `ask.ps1` by hand in the VM |
+| `Rights.cs`, icons for all users | `rights ask -vm` |
 
 ## Notes in the vault
 

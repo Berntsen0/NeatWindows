@@ -58,6 +58,8 @@ public static class Desk {
   // Remembers which windows are open, and opens those again that were minimized since. Windows' own "undo" forgets them after Win+D.
   public static void Remember() { for (IntPtr h = GetWindow(GetForegroundWindow(), 0); h != IntPtr.Zero; h = GetWindow(h, 2)) if (IsWindowVisible(h) && !IsIconic(h) && !open.Contains(h)) open.Add(h); }
   public static void Reopen() { for (int i = open.Count - 1; i >= 0; i--) if (IsIconic(open[i])) { ShowWindowAsync(open[i], 9 /* RESTORE */); System.Threading.Thread.Sleep(40); } open.Clear(); }
+  // Moves the mouse as a person does. Windows 11 does not always bring up a hidden taskbar when the mouse is just put there.
+  public static void Nudge() { foreach (int x in new[] { 2, 2, -2 }) { System.Threading.Thread.Sleep(20); mouse_event(1, x, 0, 0, IntPtr.Zero); } }
   // Clicks the desktop, only if nothing covers it there.
   public static bool Click(int x, int y) {
     string under = Class(WindowFromPoint(new PT { x = x, y = y }));
@@ -142,6 +144,9 @@ function Restore-Windows { if ($script:shellApp) { Lower-Desktop; $script:shellA
 
 # ---- The opened folder: a window with the folder's name as its title. Apps in it are found by their name on screen.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+# Loads what makes old-style buttons visible, such as those on the taskbar of Windows 10. Left to the first search, that can
+# fail without a message: .NET looks at who called it, and code that PowerShell made itself has no class.
+[Windows.Automation.ClientSettings].GetMethod('RegisterClientSideProviders').Invoke($null, @(,[Windows.Automation.ClientSideProviderDescription[]]@()))
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class Panel {
@@ -176,6 +181,23 @@ public static class Panel {
     return all.ToArray(); }
 }
 "@
+# The taskbar, for UI Automation, after pointing at it: one that hides itself comes up then.
+function Get-Taskbar {
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  [Windows.Forms.Cursor]::Position = New-Object Drawing.Point ([int]($s.Width / 2)), ($s.Bottom - 1); [Desk]::Nudge(); Start-Sleep -Milliseconds 900
+  $all = [Windows.Automation.AutomationElement]
+  $all::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition $all::ClassNameProperty, 'Shell_TrayWnd'))
+}
+# The middle of its widest empty part. A click there gives it the front, as Windows itself does when the last window is
+# closed or minimized.
+function Get-EmptyTaskbar {
+  $bar = Get-Taskbar; $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $button = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button)
+  $r = @($bar.FindAll('Descendants', $button) | ForEach-Object { $_.Current.BoundingRectangle } | Where-Object { $_.Width -gt 0 } | Sort-Object X); $most = 0
+  for ($i = 1; $i -lt $r.Count; $i++) { $gap = $r[$i].X - $r[$i - 1].Right; if ($gap -gt $most) { $most = $gap; $x = [int]($r[$i].X - $gap / 2) } }
+  if ($most -lt 40) { throw 'no empty place on the taskbar' }
+  @($x, ($s.Bottom - 15))
+}
 # A place for a test folder where the PC's own NeatWindows has none: that one shows its folders on a double-click too,
 # and they would cover it. Returns config.json's x and y, and the middle of the folder's picture in pixels.
 function Get-FreePlace {
@@ -233,13 +255,21 @@ function Send-Toast {
 function Show-Toast {
   $why = Send-Toast; if ($why) { return $why }
   $t = [Diagnostics.Stopwatch]::StartNew(); while (-not [Desk]::Toast() -and $t.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 50 }
-  if (-not [Desk]::Toast()) { 'the notification did not come on screen' }
+  if (-not [Desk]::Toast()) { Clear-Toasts; 'the notification did not come on screen' }   # one that comes later takes the front from the next checks
 }
 function Clear-Toasts { if ('Windows.UI.Notifications.ToastNotificationManager' -as [type]) { [Windows.UI.Notifications.ToastNotificationManager]::History.Clear($toaster) } }
 # What the tests start for this: a shortcut to a program with a window. Its name is not that of an app of Windows.
 function New-Numbat($folder) { $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$folder\Numbat.lnk"); $l.TargetPath = "$env:SystemRoot\System32\charmap.exe"; $l.Save(); $script:notNumbat = @(Get-Process charmap -ErrorAction Ignore).Id }
 function Test-NumbatFront { [Desk]::Front() -like '* of charmap*' }
 function Stop-Numbat { Get-Process charmap -ErrorAction Ignore | Where-Object { $_.Id -notin $notNumbat } | Stop-Process -Force }
+
+# ---- Windows asks for an administrator, now or in a moment. Only a person can answer, or keys from outside a virtual machine.
+# There this writes the answer to a file for test.ps1, when the question has been there for 2 seconds: keys that come sooner are lost.
+function Expect-Question($answer) {
+  Write-Host "Answer: $answer"; $file = $env:NEATWINDOWS_ANSWERS; if (-not $file) { return }
+  $code = "`$n = 0; while (-not (Get-Process consent -ErrorAction Ignore) -and `$n++ -lt 300) { Start-Sleep -Milliseconds 100 }; Start-Sleep 2; Set-Content '$file' '$answer'; while (Get-Process consent -ErrorAction Ignore) { Start-Sleep -Milliseconds 100 }; Remove-Item '$file'"
+  Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))"
+}
 
 # The settings of the test copy. It can be writing them at this moment, so this tries for a second.
 function Config { foreach ($n in 1..20) { try { return Get-Content -LiteralPath $cfg -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { if ($n -eq 20) { throw }; Start-Sleep -Milliseconds 50 } } }
