@@ -103,13 +103,14 @@ namespace NeatWindows
                 PaintGlass(ActualHeight - 2 * Edge);
             };
             Loaded += delegate { BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))); };
-            // Only a click somewhere else closes it.
+            // Only going somewhere else closes it.
             Deactivated += delegate { Dismiss(); };
+            Native.WhenLeft(this, Dismiss);
             Closing += delegate { closing = true; };
             KeyDown += (s, e) => { if (e.Key == Key.Escape) Dismiss(); };
         }
 
-        void Dismiss() { if (!closing) Close(); }
+        public void Dismiss() { if (!closing) Close(); }
 
         // ---- The glass
 

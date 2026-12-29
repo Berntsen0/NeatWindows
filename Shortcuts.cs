@@ -285,12 +285,13 @@ namespace NeatWindows
             uint hash = 2166136261;
             string contents = "v2|" + f.id;
             foreach (string app in f.apps.Take(9))
-                {
+            {
                 long written = 0;
                 // Not every entry in a hand-edited settings file is a usable path.
-                try { if (!app.StartsWith(@"\\")) written = File.GetLastWriteTimeUtc(app).Ticks; }
+                try { if (!Network.Away(app)) written = File.GetLastWriteTimeUtc(app).Ticks; }
                 catch (ArgumentException) { }
                 catch (NotSupportedException) { }
+                written += Icons.Seen(app);   // until then there is a letter in its place
                 contents += "|" + app + (written == 0 ? "" : written.ToString());
             }
             foreach (char ch in contents) hash = unchecked((hash ^ ch) * 16777619);

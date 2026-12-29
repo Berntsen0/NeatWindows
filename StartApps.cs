@@ -18,6 +18,7 @@ namespace NeatWindows
         public bool Program;          // starts a program, not a help file or web page; only filled for new ones
         public DateTime Added;
         public List<StartApp> Children;   // null for an app
+        public Folder Folder;         // the folder on the desktop it is in, or null for an installed app
 
         // The heading it is listed under, as in Windows: & for signs, # for digits.
         public string Letter
@@ -55,12 +56,14 @@ namespace NeatWindows
         static volatile List<StartApp> all;
         static readonly object gate = new object();
         static bool loading;
+        static Action waiting;
 
-        // Reads the list again in the background, so that the menu never waits for it.
-        public static void Refresh()
+        // Reads the list again in the background, so that nothing waits for it. Then calls done, on that thread.
+        public static void Refresh(Action done = null)
         {
             lock (gate)
             {
+                waiting += done;
                 if (loading) return;
                 loading = true;
             }
@@ -68,14 +71,24 @@ namespace NeatWindows
             {
                 try { all = Read(); }
                 catch (Exception) { }
-                finally { lock (gate) loading = false; }
+                Action tell;
+                lock (gate)
+                {
+                    loading = false;
+                    tell = waiting;
+                    waiting = null;
+                }
+                if (tell != null) tell();
             });
             thread.SetApartmentState(ApartmentState.STA);   // the shell asks for it
             thread.IsBackground = true;
             thread.Start();
         }
 
-        // The last list read. Waits only if there is none yet.
+        // The last list read; empty if there is none yet.
+        public static List<StartApp> Known { get { return all ?? new List<StartApp>(); } }
+
+        // The same, but waits for the first one.
         public static List<StartApp> All
         {
             get
@@ -85,7 +98,7 @@ namespace NeatWindows
                     Refresh();
                     Thread.Sleep(10);
                 }
-                return all ?? new List<StartApp>();
+                return Known;
             }
         }
 
@@ -139,6 +152,8 @@ namespace NeatWindows
         static void AddStoreApps(List<StartApp> top)
         {
             var named = new HashSet<string>(Flat(top).Select(a => a.Name), StringComparer.CurrentCultureIgnoreCase);
+            // Only this thread may use this class and the one in MarkPrograms with dynamic. If the window thread did so first,
+            // each call here would wait until that thread has nothing to do.
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
             foreach (dynamic item in shell.NameSpace("shell:AppsFolder").Items())
             {

@@ -3,6 +3,7 @@
 NeatWindows tidies the Windows desktop. It puts your desktop icons in folders that stay out of sight until you ask for them.
 
 - **Folders** that appear when you hold a hotkey or double-click the empty desktop. Drop icons on a folder to put them away, and drag them out to take them back.
+- **Search:** while the folders show, just type. It finds what is in any folder, and your installed apps.
 - **Widgets:** clocks, notes, weather, system load, Spotify, Discord and more. See [WIDGETS.md](WIDGETS.md).
 - **A clear or blurred taskbar**, and a Start menu of its own if you want one.
 - **Small dots** instead of notification banners. See [NOTIFICATIONS.md](NOTIFICATIONS.md).
@@ -26,8 +27,9 @@ Some of what NeatWindows does is also what harmful programs do, so here is what,
 | --- | --- | --- |
 | Hides files on your desktop (the ordinary "Hidden" setting) | So that icons in a folder leave the desktop. They are not moved. **Settings > About > Restore all desktop icons** shows them again | [DesktopFiles.cs](DesktopFiles.cs) |
 | Listens to the mouse | Right-click and double-click on the empty desktop | [Desktop.cs](Desktop.cs) |
-| Checks many times a second whether the hotkey is held, and whether another key is held with it | To show the folders, but not when the keys are part of another shortcut | [NeatWindows.cs](NeatWindows.cs) |
-| Listens to the keyboard, only while its own Start menu or the keyboard layout lock is on | The Windows key opens the menu; Win+Space is blocked by the lock | [StartKeys.cs](StartKeys.cs), [KeyboardLock.cs](KeyboardLock.cs) |
+| Checks many times a second whether the hotkey is held, and whether another key is held with it | To show the folders, but not when the keys are part of another shortcut | [Hotkey.cs](Hotkey.cs), [NeatWindows.cs](NeatWindows.cs) |
+| Listens to the keyboard while its own Start menu or the keyboard layout lock is on | The Windows key opens the menu; Win+Space is blocked by the lock | [StartKeys.cs](StartKeys.cs), [KeyboardLock.cs](KeyboardLock.cs) |
+| Listens to the keyboard while the folders show | What you type at the empty desktop goes to the search. Keys for any other window are passed on untouched. **Settings > General > Type to search** turns it off | [Search.cs](Search.cs) |
 | Windows 11: loads a small DLL into Explorer, only while a clear or blurred taskbar is chosen | The taskbar is drawn inside Explorer, and there is no way to change it from outside | [win11/explorer](win11/explorer), [ExplorerTaskbar.cs](win11/ExplorerTaskbar.cs) |
 | Uses a little memory inside Explorer, on Windows 10 too | To ask Explorer whether there is an icon under the mouse. No code of ours runs there for this | [Desktop.cs](Desktop.cs) |
 | Takes a picture of the screen when it shows a blurred or glass background | To draw the blur. They stay in memory and are not saved or sent | [FolderView.cs](FolderView.cs), [Glass.cs](Glass.cs) |

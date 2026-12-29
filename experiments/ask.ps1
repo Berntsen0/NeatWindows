@@ -24,7 +24,6 @@ foreach ($f in $pub, $work) { if (Test-Path -LiteralPath $f) { throw "$f already
 $script:failed = 0
 function Check($what, $ok) { if ($ok) { "ok    $what" } else { "FAIL  $what"; $script:failed++ } }
 function Hidden { [bool]((Get-Item -LiteralPath $pub -Force).Attributes -band [IO.FileAttributes]::Hidden) }
-function Config { foreach ($n in 1..20) { try { return Get-Content -LiteralPath $cfg -Raw | ConvertFrom-Json } catch { if ($n -eq 20) { throw }; Start-Sleep -Milliseconds 50 } } }
 function Recorded { @((Config).hidden) -contains $pub }
 function Filed { @((Config).folders[0].apps) -contains $pub }
 function WaitFor($test, $ms = 20000) { $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (& $test) -and $t.ElapsedMilliseconds -lt $ms) { Start-Sleep -Milliseconds 100 }; [bool](& $test) }

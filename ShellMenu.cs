@@ -130,8 +130,8 @@ namespace NeatWindows
         // Shows the menu and carries out the choice. False if Windows has no menu for these files.
         public bool Show(HwndSource window, List<string> files, int x, int y, bool extended)
         {
-            // Windows builds a menu for files in one folder. Network paths could block.
-            if (files.Count == 0 || files.Any(f => f.StartsWith(@"\\") || !DesktopFiles.Exists(f))) return false;
+            // Windows builds a menu for files in one folder. It can take long for network paths, and very long if the server is off.
+            if (files.Count == 0 || files.Any(f => f.StartsWith(@"\\") || !Network.Answers(f, 500) || !DesktopFiles.Exists(f))) return false;
             if (files.Select(f => Path.GetDirectoryName(f)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1) return false;
 
             var full = new List<IntPtr>();

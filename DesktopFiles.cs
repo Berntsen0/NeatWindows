@@ -321,12 +321,16 @@ namespace NeatWindows
         }
 
         // Follows files that were moved or renamed since the last look. True if the config changed.
-        public static bool Reconcile(Config c)
+        // Files on a server that does not answer now are left as they are. If it does after all, later runs, on another thread.
+        public static bool Reconcile(Config c, Action later = null)
         {
             bool changed = false;
-            foreach (string path in c.folders.SelectMany(f => f.apps).Concat(c.hidden).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
+            List<string> all = c.folders.SelectMany(f => f.apps).Concat(c.hidden).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(p => !p.StartsWith(@"\\")).ToList();
+            var unknown = new HashSet<string>(all.Where(p => !Network.Answers(p)));
+            if (later != null) foreach (string path in unknown) Network.Do(path, later);
+            foreach (string path in all.Where(p => !unknown.Contains(p)))
             {
-                if (path.StartsWith(@"\\")) continue;
                 string known;
                 c.ids.TryGetValue(path, out known);
                 bool filed = c.hidden.Any(h => Same(h, path));

@@ -79,7 +79,7 @@ For something that another program already writes to a file, such as a log, use 
 
 ## What leaves your PC
 
-The weather widget and the quick panel send the city name to open-meteo.com, every 15 minutes at most, or every 2 minutes after a failure. Nothing else in NeatWindows uses the network. A script of yours may.
+The weather widget and the quick panel send the city name to open-meteo.com, every 15 minutes at most, or every 2 minutes after a failure. The Discord widget uses the internet to sign in, and a script of yours may use it too. What NeatWindows itself uses it for is in the [README](README.md#what-it-does-to-your-pc).
 
 The Spotify widget asks Windows what Spotify is playing. It needs no sign-in and sends nothing. It reads the Spotify app, not Spotify in a web browser, and needs Windows 10 version 1809 or later.
 

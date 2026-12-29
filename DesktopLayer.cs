@@ -20,6 +20,7 @@ namespace NeatWindows
         [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
         [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint which);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
         [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
@@ -68,11 +69,42 @@ namespace NeatWindows
             }
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct GuiInfo { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, MoveSize, Caret; public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+
+        // Is the desktop itself in use, with nothing there that takes text: no icon being renamed and no menu.
+        // Can be asked on any thread.
+        public static bool Bare
+        {
+            get
+            {
+                IntPtr h = GetForegroundWindow();
+                uint pid;
+                if (h == IntPtr.Zero || !IsDesktop(h)) return false;
+                var info = new GuiInfo { Size = Marshal.SizeOf(typeof(GuiInfo)) };
+                if (!GetGUIThreadInfo(GetWindowThreadProcessId(h, out pid), ref info) || (info.Flags & 0x1C /* a menu is open */) != 0) return false;
+                var name = new StringBuilder(32);
+                GetClassName(info.Focus, name, name.Capacity);
+                return name.ToString() != "Edit";
+            }
+        }
+
         // Hands the focus back to the desktop, if one of our windows has it. Otherwise Windows would
         // activate some other app when that window closes.
         public static void ReturnFocus()
         {
             if (ours.Contains(GetForegroundWindow())) SetForegroundWindow(Host());
+        }
+
+        // Call this before closing a window that was opened to start something. The one that was in front before gets the front
+        // back, or the desktop if that was a folder. If it is left to Windows, a notification that is on screen gets it, and
+        // then no program that was just started can come to the front.
+        public static void GiveBack(Window from, IntPtr before)
+        {
+            if (GetForegroundWindow() != new WindowInteropHelper(from).Handle) return;   // another one has it already
+            AllowSetForegroundWindow(-1);   // any program
+            if (ours.Contains(before) || !SetForegroundWindow(before)) SetForegroundWindow(Host());
         }
 
         // Pins a window to the desktop, whatever tries to raise it.

@@ -132,7 +132,16 @@ namespace NeatWindows
                     return () => Say("Version " + r.Version + " was not installed.");
                 }
                 finally { Remove(folder); }
-            }, ex => Say("Not updated: " + ex.Message));
+            }, ex => Say("Not updated: " + Reason(ex)));
+        }
+
+        // Smart App Control, or a rule of a company, blocks programs that are not signed by a company Windows knows.
+        static string Reason(Exception ex)
+        {
+            var refused = ex as System.ComponentModel.Win32Exception;
+            return refused != null && refused.NativeErrorCode == 4551   // ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION
+                ? "Windows blocked the new version, because it is not signed by a company Windows knows. This is usually Smart App Control. The version you have keeps working."
+                : ex.Message;
         }
 
         // ---- The work

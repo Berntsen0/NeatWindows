@@ -63,13 +63,26 @@ namespace NeatWindows
             return notes;
         }
 
+        // The IDs of the programs Windows knows of: each has a key with its settings. An ID can be a path, such as
+        // {a folder}\Program\Program.exe, and then its key lies deeper. The keys on the way there belong to no program.
+        static IEnumerable<string> Known(RegistryKey under, string way = "")
+        {
+            foreach (string name in under.GetSubKeyNames())
+                using (RegistryKey key = under.OpenSubKey(name))
+                {
+                    if (key == null) continue;
+                    if (key.SubKeyCount == 0 || key.GetValueNames().Any(v => v != Banner)) yield return way + name;
+                    foreach (string id in Known(key, way + name + "\\")) yield return id;
+                }
+        }
+
         // Turns the banners off for every program Windows knows of, and these. before gets what each
         // had, -1 for nothing. True if something new went into it, so that it has to be saved.
         public static bool Hide(IDictionary<string, int> before, IEnumerable<string> more, Action save)
         {
             using (RegistryKey all = Registry.CurrentUser.CreateSubKey(Settings))
             {
-                var apps = all.GetSubKeyNames().Concat(more.Where(a => a.Length > 0))
+                var apps = Known(all).Concat(more.Where(a => a.Length > 0))
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 var fresh = apps.Where(a => !before.ContainsKey(a)).ToList();
                 foreach (string app in fresh)

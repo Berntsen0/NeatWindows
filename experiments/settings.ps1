@@ -1,6 +1,7 @@
 # Changes settings in the real settings window through UI Automation, and checks config.json.
 # Does not touch "Start with Windows": that would replace the entry of the installed copy.
 $ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
+Add-Type -Path "$PSScriptRoot\..\DesktopView.cs"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 . "$PSScriptRoot\desktop.ps1"
 Add-Type @"
@@ -28,8 +29,7 @@ $work = (New-Item -ItemType Directory $work).FullName; $cfg = "$work\config.json
 if (Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*') { throw 'leftover zz NW files on the desktop' }
 $script:failed = 0
 function WaitFor($test) { $t = [Diagnostics.Stopwatch]::StartNew(); do { try { $ok = & $test } catch { $ok = $false }; if (-not $ok) { Start-Sleep -Milliseconds 80 } } while (-not $ok -and $t.ElapsedMilliseconds -lt 5000); [bool]$ok }
-function Check($what, $test) { $ok = WaitFor $test; if (-not $ok) { $script:failed++ }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
-function Config { Get-Content $cfg -Raw | ConvertFrom-Json }
+function Check($what, $test) { $ok = WaitFor $test; if (-not $ok) { $script:failed++; $what += "  [in front: $([Desk]::Front())]" }; "{0}  {1}" -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what }
 $A = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.TreeScope]::Descendants
 function Window { $A::RootElement.FindFirst('Children', (New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition $A::ProcessIdProperty, $app.Id), (New-Object Windows.Automation.PropertyCondition $A::NameProperty, 'NeatWindows settings'))) }
 function Named($name, $in = (Window), $type) { $c = New-Object Windows.Automation.PropertyCondition $A::NameProperty, $name; if ($type) { $c = New-Object Windows.Automation.AndCondition $c, (New-Object Windows.Automation.PropertyCondition $A::ControlTypeProperty, ([Windows.Automation.ControlType]::$type)) }; $e = $in.FindFirst($all, $c); if (-not $e) { throw "no control '$name'" }; $e }
@@ -97,6 +97,7 @@ try {
   foreach ($k in 0x85, 0x86, 0x87) { Key $k $true }
   if (Test-Path "$cfg.errors.log") { Get-Content "$cfg.errors.log" -TotalCount 20 }
   Stop-App $app
-  Get-ChildItem $desk -Force | Where-Object Name -like 'zz NW*' | Remove-Item -Force
+  Remove-TestFiles
 }
 "$($script:failed) failed, $([int]$clock.Elapsed.TotalSeconds) s"
+exit [int]($script:failed -gt 0)

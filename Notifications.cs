@@ -81,7 +81,7 @@ namespace NeatWindows
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
+        [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int how);   // ShowWindow waits while the program is busy
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int size);
@@ -97,7 +97,9 @@ namespace NeatWindows
 
         readonly Controller owner;
         readonly bool real;       // false for a test copy: it leaves Windows' settings alone
-        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        // Without a priority a timer waits until no message at all is waiting. That made the dots come seconds late, for
+        // example just after all windows were minimized.
+        readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(500) };
         readonly Dictionary<string, Window> windows = new Dictionary<string, Window>();   // one for each screen, by its name
         string drawn = "";
         int ticks;
@@ -106,6 +108,7 @@ namespace NeatWindows
         DateTime openUsed;               // when the mouse was last over it
         Dictionary<string, int> heard;   // what each dot stood for the last time
         string foreground = "";
+        IntPtr front;                    // the window that name belongs to
 
         // Other programs' notifications that came while running and have not been dismissed.
         List<WindowsNote> notes = new List<WindowsNote>();
@@ -174,17 +177,24 @@ namespace NeatWindows
         void Tick()
         {
             ticks++;
-            string front = ForegroundName();
-            bool arrived = front != foreground;   // the user just switched to another program
-            foreground = front;
+            string was = foreground;
+            IntPtr h = GetForegroundWindow();
+            if (h != front)
+            {
+                front = h;
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                foreground = Native.ProgramOf(pid);
+            }
+            bool arrived = foreground != was;   // the user just switched to another program
             var dots = new List<Dot>();
             if (DateTime.UtcNow < examplesUntil) AddExamples(dots);
             else if (!Options.on) { timer.Stop(); }
             else
             {
-                AddDiscord(dots, front.StartsWith("Discord", StringComparison.OrdinalIgnoreCase));
+                AddDiscord(dots, foreground.StartsWith("Discord", StringComparison.OrdinalIgnoreCase));
                 if (ticks % 2 == 0 || agents == null) ReadAgents();
-                AddAgents(dots, arrived && Editors.Contains(front, StringComparer.OrdinalIgnoreCase));
+                AddAgents(dots, arrived && Editors.Contains(foreground, StringComparer.OrdinalIgnoreCase));
                 if (Options.others)
                 {
                     if (ticks % 4 == 1) ReadOthers();
@@ -311,7 +321,7 @@ namespace NeatWindows
                 uint pid;
                 GetWindowThreadProcessId(h, out pid);
                 string name;
-                if (!names.TryGetValue(pid, out name)) names[pid] = name = Name(pid);
+                if (!names.TryGetValue(pid, out name)) names[pid] = name = Native.ProgramOf(pid);
                 int rank = Array.FindIndex(Editors, e => e.Equals(name, StringComparison.OrdinalIgnoreCase));
                 if (rank < 0) return true;
                 int found = 100 - rank + (folder.Length > 0 && title.ToString().IndexOf(folder, StringComparison.OrdinalIgnoreCase) >= 0 ? 1000 : 0);
@@ -319,7 +329,7 @@ namespace NeatWindows
                 return true;
             }, IntPtr.Zero);
             if (best == IntPtr.Zero) return;
-            if (IsIconic(best)) ShowWindow(best, 9);
+            if (IsIconic(best)) ShowWindowAsync(best, 9);
             SetForegroundWindow(best);
         }
 
@@ -381,7 +391,7 @@ namespace NeatWindows
                 if (!IsWindowVisible(h) || GetWindowText(h, new StringBuilder(2), 2) == 0) return true;
                 uint pid;
                 GetWindowThreadProcessId(h, out pid);
-                string name = Name(pid);
+                string name = Native.ProgramOf(pid);
                 if (name.Length < 4 || name == "explorer" || (n.App.IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0
                     && n.AppName.IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0)) return true;
                 found = h;
@@ -389,7 +399,7 @@ namespace NeatWindows
             }, IntPtr.Zero);
             if (found != IntPtr.Zero)
             {
-                if (IsIconic(found)) ShowWindow(found, 9);
+                if (IsIconic(found)) ShowWindowAsync(found, 9);
                 SetForegroundWindow(found);
             }
             // Balloons from tray icons have no program that can be started.
@@ -655,20 +665,6 @@ namespace NeatWindows
         {
             try { Process.Start(new ProcessStartInfo(what) { UseShellExecute = true }); }
             catch (System.ComponentModel.Win32Exception ex) { owner.Tell("Could not open " + what + ": " + ex.Message); }
-        }
-
-        static string Name(uint pid)
-        {
-            try { using (Process p = Process.GetProcessById((int)pid)) return p.ProcessName; }
-            catch (ArgumentException) { return ""; }
-            catch (InvalidOperationException) { return ""; }
-        }
-
-        static string ForegroundName()
-        {
-            uint pid;
-            GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-            return Name(pid);
         }
 
         public void Dispose()

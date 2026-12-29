@@ -1,5 +1,5 @@
 # Our own Start menu: the Windows key and the Start button open it in each look, shortcuts such as
-# Win+R still work, and typing finds apps. Build the test copy first. Pictures go to %TEMP%\neatwindows-start.
+# Win+R still work, and typing finds apps and what is in the folders. Build the test copy first. Pictures go to %TEMP%\neatwindows-start.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 . "$PSScriptRoot\desktop.ps1"
@@ -36,18 +36,40 @@ function Check($what, $open) {
   if (([Keys2]::Front() -eq 'NeatWindows Start menu') -eq $open) { "ok    $what" } else { "FAIL  $what; in front: $([Keys2]::Front())"; $script:failed++ }
 }
 function Shot($name) { $b = New-Object Drawing.Bitmap $screen.Width, 800; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $screen.Height - 800, 0, 0, $b.Size); $b.Save("$work\$name.png"); $g.Dispose(); $b.Dispose() }
+# What the menu in front lists.
+function Found { try { $c = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::ListItem)
+  foreach ($e in [Windows.Automation.AutomationElement]::FromHandle([Desk]::GetForegroundWindow()).FindAll('Descendants', $c)) { $e.Current.Name } } catch { } }
+function Check-Started($what) {
+  $why = Show-Toast; if ($why) { "SKIPPED  $what`: $why"; return }
+  [Keys2]::Tap(0x5B); Wait
+  if ([Keys2]::Front() -eq 'NeatWindows Start menu') { foreach ($c in 'N', 'U', 'M', 'B') { [Keys2]::Tap([byte][char]$c); Wait 100 } }
+  $t = [Diagnostics.Stopwatch]::StartNew(); while (@(Found)[0] -ne 'Numbat' -and $t.ElapsedMilliseconds -lt 4000) { Wait 100 }
+  if (@(Found)[0] -eq 'Numbat') { [Keys2]::Tap(13) }
+  $t.Restart(); while (-not (Test-NumbatFront) -and $t.ElapsedMilliseconds -lt 5000) { Wait 60 }
+  if (Test-NumbatFront) { "ok    $what" } else { "FAIL  $what; in front: $([Desk]::Front())"; $script:failed++; Shot 'numbat' }
+}
+Set-Content "$work\Lonely quagga.txt" 'x'; New-Numbat $work
 $env:NEATWINDOWS_TEST_START = '1'
 Show-Desktop
 try {
   foreach ($style in 'clear', 'blur', 'glass') {
     $cfg = "$work\$style.json"
-    [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); folders=@(); taskbar=@{ start=$style } } | ConvertTo-Json -Depth 5))
+    [IO.File]::WriteAllText($cfg, (@{ hotkey=@('F24'); folders=@(@{ name='zz NW one'; x=768; y=246; apps=@("$work\Lonely quagga.txt", "$work\Numbat.lnk") }); taskbar=@{ start=$style } } | ConvertTo-Json -Depth 5))
     $app = Start-Process $exe -ArgumentList "`"$cfg`"" -PassThru
     try {
       Wait 5000
       [Keys2]::Tap(0x5B); Wait 4000; Check "$style`: the Windows key opens it" $true; Shot $style
       if ([Keys2]::Front() -ne 'NeatWindows Start menu') { throw 'the menu does not have the keyboard: typing would go to another window' }
-      foreach ($c in 'G', 'I', 'T') { [Keys2]::Tap([byte][char]$c); Wait 100 }; Wait; Shot "$style-search"
+      foreach ($c in 'Q', 'U', 'A', 'G') { [Keys2]::Tap([byte][char]$c); Wait 100 }
+      $t = [Diagnostics.Stopwatch]::StartNew(); while (@(Found)[0] -ne 'Lonely quagga.txt' -and $t.ElapsedMilliseconds -lt 4000) { Wait 100 }
+      if (@(Found)[0] -eq 'Lonely quagga.txt') { "ok    $style`: typing finds a file in a folder" } else { "FAIL  $style`: typing finds a file in a folder; found: $((Found) -join ', ')"; $failed++ }
+      Shot "$style-search"
+      if ($style -eq 'clear') {   # the same in each look
+        foreach ($e in [Windows.Automation.AutomationElement]::FromHandle([Desk]::GetForegroundWindow()).FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Lonely quagga.txt'))) { $r = $e.Current.BoundingRectangle }
+        [Keys2]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null; Wait 80; [Keys2]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); Wait 40; [Keys2]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Wait 1000
+        if (Find-Entry 'Open file location') { Check "$style`: a right-click on it opens its menu, and ours stays" $true } else { "FAIL  $style`: a right-click on it opens its menu"; $failed++ }
+        Shot "$style-row-menu"; [Keys2]::Tap(0x1B); Wait 400
+      }
       [Keys2]::Tap(0x1B); Wait 300; Check "$style`: Esc first clears the search" $true
       [Keys2]::Tap(0x1B); Wait; Check "$style`: Esc again closes it" $false
       [Keys2]::SetCursorPos([Keys2]::StartX(), $screen.Height - 1) | Out-Null; Wait 1200   # a hidden taskbar comes up
@@ -55,7 +77,8 @@ try {
       [Keys2]::Click([Keys2]::StartX(), $screen.Height - 20); Wait; Check "$style`: and closes it" $false
       [Keys2]::Down(0x5B); [Keys2]::Tap(0x52); [Keys2]::Up(0x5B); Wait; Check "$style`: Win+R is left to Windows" $false; [Keys2]::Tap(0x1B); Wait
       [Keys2]::Tap(0x5B); Wait; [Keys2]::Tap(0x5B); Wait; Check "$style`: a second tap closes it" $false
-    } finally { Stop-App $app; $app.WaitForExit(3000) | Out-Null }
+      if ($style -eq 'clear') { Check-Started "$style`: what is started comes to the front, also while a notification is on screen" }   # the same in each look
+    } finally { Clear-Toasts; Stop-Numbat; Stop-App $app; $app.WaitForExit(3000) | Out-Null }
     if (Test-Path "$cfg.errors.log") { "FAIL  errors logged"; Get-Content "$cfg.errors.log" -TotalCount 8; $failed++ }
   }
 } finally { $env:NEATWINDOWS_TEST_START = $null; Restore-Windows }

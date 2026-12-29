@@ -29,7 +29,7 @@ public static class DesktopView
         void GetCurrentViewMode(); void SetCurrentViewMode(); void GetFolder();
         IntPtr Item(int index);
         int ItemCount(uint flags);
-        void Items(); int GetSelectionMarkedItem(); void GetFocusedItem();
+        void Items(); void GetSelectionMarkedItem(); void GetFocusedItem();
         POINT GetItemPosition(IntPtr pidl);
         POINT GetSpacing(IntPtr point);
         void GetDefaultSpacing();
@@ -90,15 +90,35 @@ public static class DesktopView
     {
         IFolderView view = View();
         var result = new List<Icon>();
-        int count = view.ItemCount(2 /* SVGIO_ALLVIEW */);
-        for (int i = 0; i < count; i++)
+        ForEach(view, result.Clear, (pidl, path) =>
         {
-            IntPtr pidl = view.Item(i);
             POINT p = view.GetItemPosition(pidl);
-            result.Add(new Icon { Path = SHGetNameFromIDList(pidl, 0x80028000 /* full parsing path */), X = p.x, Y = p.y });
-            Marshal.FreeCoTaskMem(pidl);
-        }
+            result.Add(new Icon { Path = path, X = p.x, Y = p.y });
+            return false;
+        });
         return result;
+    }
+
+    // Shows each icon to the function, until that says true. An icon that comes or goes meanwhile gives the others
+    // new numbers: then the last one is not there, or one is left out. So it starts again, after calling again().
+    static bool ForEach(IFolderView view, Action again, Func<IntPtr, string, bool> found)
+    {
+        for (int tries = 1; ; tries++)
+        {
+            again();
+            try
+            {
+                int count = view.ItemCount(2 /* SVGIO_ALLVIEW */);
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr pidl = view.Item(i);
+                    try { if (found(pidl, SHGetNameFromIDList(pidl, 0x80028000 /* full parsing path */))) return true; }
+                    finally { Marshal.FreeCoTaskMem(pidl); }
+                }
+                if (tries == 5 || view.ItemCount(2) == count) return false;
+            }
+            catch (Exception) { if (tries == 5) throw; }
+        }
     }
 
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT p);
@@ -122,12 +142,17 @@ public static class DesktopView
         return ClientToScreen(List(), ref p);
     }
 
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint message, IntPtr wp, IntPtr lp);
+
     // The path of the selected icon if exactly one is selected, else null.
     public static string OnlySelected()
     {
         IFolderView view = View();
         if (view.ItemCount(1 /* SVGIO_SELECTION */) != 1) return null;
-        IntPtr pidl = view.Item(view.GetSelectionMarkedItem());
+        // Not GetSelectionMarkedItem: that number stays the same when an icon before it goes away.
+        int at = (int)SendMessage(List(), 0x100C /* LVM_GETNEXTITEM */, new IntPtr(-1), new IntPtr(2 /* LVNI_SELECTED */));
+        if (at < 0) return null;
+        IntPtr pidl = view.Item(at);
         string path = SHGetNameFromIDList(pidl, 0x80028000);
         Marshal.FreeCoTaskMem(pidl);
         return path;
@@ -138,15 +163,11 @@ public static class DesktopView
     public static bool Move(string path, int x, int y)
     {
         IFolderView view = View();
-        int count = view.ItemCount(2);
-        for (int i = 0; i < count; i++)
+        return ForEach(view, () => { }, (pidl, other) =>
         {
-            IntPtr pidl = view.Item(i);
-            bool match = string.Equals(SHGetNameFromIDList(pidl, 0x80028000), path, StringComparison.OrdinalIgnoreCase);
-            if (match) view.SelectAndPositionItems(1, new[] { pidl }, new[] { new POINT { x = x, y = y } }, 0x80 /* SVSI_POSITIONITEM */);
-            Marshal.FreeCoTaskMem(pidl);
-            if (match) return true;
-        }
-        return false;
+            if (!string.Equals(other, path, StringComparison.OrdinalIgnoreCase)) return false;
+            view.SelectAndPositionItems(1, new[] { pidl }, new[] { new POINT { x = x, y = y } }, 0x80 /* SVSI_POSITIONITEM */);
+            return true;
+        });
     }
 }

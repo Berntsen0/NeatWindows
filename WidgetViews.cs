@@ -73,6 +73,7 @@ namespace NeatWindows
         public virtual void Dropped(string[] files) { }
         public virtual void Menu(ContextMenu menu, DependencyObject clicked) { }
         public virtual void Close() { }
+        public virtual void IconLoaded(string path) { }                  // the icon and name of a file on the network came in
 
         // The last part of a path. Never throws, unlike Path.GetFileName, so it takes anything typed in.
         public static string LastPart(string path)
@@ -1723,6 +1724,7 @@ namespace NeatWindows
 
         public override bool TakesFiles { get { return true; } }
         public override bool TakesApps { get { return true; } }
+        public override void IconLoaded(string path) { if (Items.Contains(path)) Draw(); }
 
         public override void Dropped(string[] files)
         {

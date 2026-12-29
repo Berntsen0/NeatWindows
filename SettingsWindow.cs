@@ -186,6 +186,10 @@ namespace NeatWindows
             Row(card, "Double-click the desktop", "A double-click on an empty spot shows them too, next to the hotkey.", twice);
             twice.Checked += delegate { owner.Config.doubleClick = true; owner.SaveSoon(); };
             twice.Unchecked += delegate { owner.Config.doubleClick = false; owner.SaveSoon(); };
+            CheckBox type = Toggle("Type to search", owner.Config.typeToSearch);
+            Row(card, "Type to search", "While the folders show, typing at the desktop searches them and your apps.", type);
+            type.Checked += delegate { owner.Config.typeToSearch = true; owner.SaveSoon(); };
+            type.Unchecked += delegate { owner.Config.typeToSearch = false; owner.SaveSoon(); };
             Row(card, "Folders stay for", "How long they stay when you are not using them.",
                 Slider("Folders stay for", 1, 30, 1, owner.Config.visibleSeconds, v => v.ToString("0.#") + " s",
                     v => { owner.Config.visibleSeconds = Math.Round(v); owner.SaveSoon(); }));

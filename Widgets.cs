@@ -492,6 +492,8 @@ namespace NeatWindows
             host.Owner.KeepAlive();
         }
 
+        public void IconLoaded(string path) { if (view != null && failure == null) view.IconLoaded(path); }
+
         // Would it keep apps that are dragged onto it from a folder?
         public WidgetView AppTaker { get { return view != null && failure == null && view.TakesApps ? view : null; } }
 
@@ -635,6 +637,9 @@ namespace NeatWindows
         {
             foreach (WidgetWindow w in windows.Where(w => w.Widget.show == "folders")) w.Follow();
         }
+
+        // The icon and name of a file on the network came in.
+        public void IconLoaded(string path) { foreach (WidgetWindow w in windows) w.IconLoaded(path); }
 
         // Keeps those on screen above the desktop. Clicking the desktop, or Win+D, puts it in front.
         public void StayOnDesktop()

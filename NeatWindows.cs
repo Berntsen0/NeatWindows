@@ -50,6 +50,7 @@ namespace NeatWindows
         public List<Folder> folders { get; set; }
         public bool realIcons { get; set; }          // leave folder shortcuts on the desktop after exit
         public bool doubleClick { get; set; }        // a double-click on the bare desktop shows the folders too
+        public bool typeToSearch { get; set; }       // typing at the desktop while the folders show searches them
         public bool updates { get; set; }            // look for a newer version once a day
         public List<string> hidden { get; set; }     // desktop files hidden by NeatWindows
         public Dictionary<string, string> ids { get; set; }   // file IDs, to find moved files again
@@ -60,7 +61,7 @@ namespace NeatWindows
         public List<Widget> presets { get; set; }     // the user's own, each with a name
         public NotificationOptions notifications { get; set; }
 
-        public Config() { doubleClick = updates = true; }   // on unless the file says otherwise
+        public Config() { doubleClick = typeToSearch = updates = true; }   // on unless the file says otherwise
 
         public static Config Load(string path)
         {
@@ -163,6 +164,7 @@ namespace NeatWindows
             b.Append("  \"visibleSeconds\": " + js.Serialize(visibleSeconds) + ",\r\n");
             b.Append("  \"realIcons\": " + js.Serialize(realIcons) + ",\r\n");
             b.Append("  \"doubleClick\": " + js.Serialize(doubleClick) + ",\r\n");
+            b.Append("  \"typeToSearch\": " + js.Serialize(typeToSearch) + ",\r\n");
             b.Append("  \"updates\": " + js.Serialize(updates) + ",\r\n");
             b.Append("  \"look\": " + js.Serialize((look ?? new Look()).Check()) + ",\r\n");
             b.Append("  \"taskbar\": " + js.Serialize((taskbar ?? new TaskbarOptions()).Check()) + ",\r\n");
@@ -201,6 +203,68 @@ namespace NeatWindows
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int index, int value);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref int size);
+
+        // The name of a program's file without ".exe", or "" if it has closed. Process.ProcessName gives the same,
+        // but reads the list of every program first: some 6 ms each time.
+        public static string ProgramOf(uint pid)
+        {
+            IntPtr h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+            if (h != IntPtr.Zero)
+                try
+                {
+                    var path = new StringBuilder(1024);
+                    int length = path.Capacity;
+                    if (QueryFullProcessImageNameW(h, 0, path, ref length)) return Path.GetFileNameWithoutExtension(path.ToString());
+                }
+                finally { CloseHandle(h); }
+            try { using (Process p = Process.GetProcessById((int)pid)) return p.ProcessName; }   // one that may not be opened
+            catch (ArgumentException) { return ""; }
+            catch (InvalidOperationException) { return ""; }
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr id);
+        [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool on);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+        // Brings one of our windows forward, with the keyboard in a text box of it. Windows may refuse that to a program in
+        // the background, and then what is typed goes to the window behind. Sharing input with that window's thread gets
+        // past this. Can fail in the first moment, so do it again until the text box has the focus.
+        public static void TakeKeyboard(Window w, UIElement box)
+        {
+            IntPtr me = new WindowInteropHelper(w).Handle, front = GetForegroundWindow();
+            if (front == me)
+            {
+                if (!box.IsKeyboardFocused) box.Focus();
+                return;
+            }
+            uint other = GetWindowThreadProcessId(front, IntPtr.Zero), mine = GetCurrentThreadId();
+            bool joined = other != 0 && other != mine && AttachThreadInput(mine, other, true);
+            SetForegroundWindow(me);
+            w.Activate();
+            box.Focus();
+            if (joined) AttachThreadInput(mine, other, false);
+        }
+
+        // Calls left, again and again, once a window that had the front has lost it. After TakeKeyboard shared the input of
+        // another thread Windows no longer tells the window of that, so with Alt+Tab it would stay open above the others.
+        public static void WhenLeft(Window w, Action left)
+        {
+            bool had = false;
+            var look = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(100) };
+            look.Tick += delegate
+            {
+                IntPtr front = GetForegroundWindow();
+                if (front == new WindowInteropHelper(w).Handle) had = true;
+                else if (had && front != IntPtr.Zero) left();   // none while Windows asks for an administrator
+            };
+            w.Loaded += delegate { look.Start(); };
+            w.Closed += delegate { look.Stop(); };
+        }
 
         // Keep our windows out of Alt-Tab.
         public static void HideFromAltTab(Window w)
@@ -254,15 +318,20 @@ namespace NeatWindows
     {
         readonly string configPath;
         Config config;
-        int[] keys;
+        volatile int[] keys;
+        HotkeyWatch hotkey;
         DateTime configWritten;
         readonly List<Tile> tiles = new List<Tile>();
-        readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(10) };
+        static readonly TimeSpan Fast = TimeSpan.FromMilliseconds(10), Slow = TimeSpan.FromMilliseconds(100);
+        readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = Fast };
         readonly Stopwatch clock = Stopwatch.StartNew();
         Forms.NotifyIcon tray, panelIcon;
         readonly MouseWatch mouse;
         QuickPanel panel;
+        long panelClosed = -1000;
         StartMenu startMenu;
+        SearchWindow search;
+        readonly DeskTyping typing;
         long nextTaskbar;
         FolderView view;
         SettingsWindow settings;
@@ -270,10 +339,12 @@ namespace NeatWindows
         readonly Notifier notifier;
         readonly Updater updater;
         Action toldClick;      // what a click on the last message does
-        readonly DispatcherTimer saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        readonly Action serverBack;   // looks at the files again, once a server answers
+        readonly DispatcherTimer saveTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(500) };
         bool visible, dialogOpen;
         bool byHotkey;         // revealed by the press that is still going on
         bool blocked;          // another key was pressed together with the hotkey
+        bool settled;          // this press of the hotkey showed the folders, or was seen to be meant for something else
         long heldSince = -1, hideAt, nextConfigCheck;
 
         public Controller(string configPath)
@@ -286,6 +357,15 @@ namespace NeatWindows
             // Test copies, with settings elsewhere, only look when told to.
             updater = new Updater(() => IsNormalConfig && config.updates, s => Tell(s, OpenAbout));
             mouse = new MouseWatch(ShowDesktopMenu, Pressed);
+            typing = new DeskTyping(() => keys, () => OpenSearch(""));
+            Dispatcher ui = Dispatcher.CurrentDispatcher;
+            serverBack = () => ui.BeginInvoke(new Action(FollowFiles), DispatcherPriority.Background);
+            Icons.Loaded += path =>
+            {
+                foreach (Tile t in tiles.Where(t => t.Folder.apps.Contains(path))) t.RefreshPreview();
+                if (view != null) view.IconLoaded(path);
+                widgets.IconLoaded(path);
+            };
             bool isNew = !File.Exists(configPath);
             Config first = Config.Load(configPath);
             if (!isNew) BackUp();
@@ -294,6 +374,7 @@ namespace NeatWindows
             timer.Tick += delegate { Tick(); };
             saveTimer.Tick += delegate { Save(); };
             timer.Start();
+            hotkey = new HotkeyWatch(() => keys, HotkeyChanged, KeepLayout);
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemLookChanged;
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += ScreensChanged;
             if (isNew) Tell("Hold " + string.Join(" + ", first.hotkey.ToArray()) + " at the desktop to see your folders. Click this icon for settings.");
@@ -411,7 +492,7 @@ namespace NeatWindows
             }
             ShowHotkey();
 
-            DesktopFiles.Reconcile(config);
+            DesktopFiles.Reconcile(config, serverBack);
             if (config.realIcons) foreach (Folder f in config.folders) Shortcuts.Write(f, false);
             foreach (Folder f in config.folders) AddTile(f);
             widgets.Load();
@@ -445,7 +526,13 @@ namespace NeatWindows
             if (config.taskbar.panel && panelIcon == null)
             {
                 panelIcon = new Forms.NotifyIcon { Icon = AppIcon.Panel(Forms.SystemInformation.SmallIconSize.Width), Text = "Quick panel", Visible = true };
-                panelIcon.MouseUp += delegate { OpenPanel(); };
+                // A click on it while the panel is open closes that already when the button goes down, because it loses the focus.
+                // Letting go must not open it again. (Windows 11 tells of the press only then, too.)
+                panelIcon.MouseUp += delegate
+                {
+                    if (panel != null) panel.Dismiss();
+                    else if (clock.ElapsedMilliseconds - panelClosed > 500) OpenPanel();
+                };
             }
             else if (!config.taskbar.panel && panelIcon != null)
             {
@@ -476,7 +563,7 @@ namespace NeatWindows
                 CloseStart();
                 return;
             }
-            startMenu = new StartMenu(config.taskbar.start, byMouse);
+            startMenu = new StartMenu(config.taskbar.start, byMouse, () => Finder.Filed(config));
             startMenu.Closed += delegate { startMenu = null; StartApps.Refresh(); };   // for next time
             startMenu.Show();
         }
@@ -484,6 +571,21 @@ namespace NeatWindows
         void CloseStart()
         {
             if (startMenu != null) startMenu.Dismiss();
+        }
+
+        // The window that finds files and apps by name.
+        public void OpenSearch(string text)
+        {
+            CloseDesktopMenu();
+            if (search != null)
+            {
+                typing.Release();
+                return;
+            }
+            search = new SearchWindow(this, text);
+            search.Ready += typing.Release;
+            search.Closed += delegate { search = null; KeepAlive(); };
+            search.Show();
         }
 
         // 0 unlocks.
@@ -511,9 +613,10 @@ namespace NeatWindows
         {
             if (panel != null) return;
             panel = new QuickPanel(this);
-            panel.Closed += delegate { panel = null; };
+            panel.Closed += delegate { panel = null; panelClosed = clock.ElapsedMilliseconds; };
             panel.Show();
             panel.Activate();
+            Native.TakeKeyboard(panel, panel);   // if Windows refused that: else neither Esc nor a click elsewhere closes it
         }
 
         // Opens the settings, on the page of one folder unless it is null.
@@ -643,6 +746,7 @@ namespace NeatWindows
             Forms.ContextMenu menu = new Forms.ContextMenu();
             menu.MenuItems.Add(new Forms.MenuItem("Settings...", delegate { OpenSettings(null); }) { DefaultItem = true });
             menu.MenuItems.Add("Show folders", delegate { Reveal(); });
+            menu.MenuItems.Add("Search...", delegate { OpenSearch(""); });
             menu.MenuItems.Add("New folder", delegate { NewFolder(); });
             menu.MenuItems.Add("Add widget...", delegate { OpenWidgetSettings(null); });
             menu.MenuItems.Add("Open config file", delegate { Process.Start("notepad.exe", "\"" + configPath + "\""); });
@@ -670,7 +774,9 @@ namespace NeatWindows
         {
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemLookChanged;
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= ScreensChanged;
+            hotkey.Dispose();
             mouse.Dispose();
+            typing.Dispose();
             updater.Stop();
             if (saveTimer.IsEnabled) Save();
             widgets.Dispose();
@@ -678,7 +784,12 @@ namespace NeatWindows
             // While NeatWindows runs its shortcuts are hidden. Show them now, as a way back in.
             if (config.realIcons)
                 foreach (Folder f in config.folders)
-                    try { Shortcuts.SetVisible(f, true); }
+                    try
+                    {
+                        // Icons from the network came in after its picture was made.
+                        if (f.apps.Any(Icons.Away)) Shortcuts.Write(f, true);
+                        else Shortcuts.SetVisible(f, true);
+                    }
                     catch (Exception) { }
             tray.Dispose();
             if (panelIcon != null) panelIcon.Dispose();
@@ -687,76 +798,89 @@ namespace NeatWindows
             if (IsNormalConfig && config.taskbar.lockedLayout != 0) KeyboardLock.Stop(config.taskbar.shortcutsBefore);
         }
 
+        // Runs on the thread of the hotkey, about 60 times a second.
+        void KeepLayout()
+        {
+            long layout = config.taskbar.lockedLayout;
+            if (layout != 0 && IsNormalConfig) KeyboardLock.Keep(new IntPtr(layout));
+        }
+
+        // The hotkey went down, or was let go after so many milliseconds (-1: another key was pressed with it).
+        void HotkeyChanged(bool down, int lasted)
+        {
+            if (!down)
+            {
+                // While this thread is busy for a moment, a quick press is over before it can look at the keys.
+                if (!settled && lasted >= config.holdMs && DesktopLayer.Focused) Reveal();
+                settled = false;
+            }
+            Tick();
+        }
+
         void Tick()
+        {
+            Follow();
+            // Fast only while there is something to follow closely. The hotkey is watched elsewhere and calls this.
+            TimeSpan pace = visible || desktopMenu != null || heldSince >= 0 && !blocked ? Fast : Slow;
+            if (timer.Interval != pace) timer.Interval = pace;
+        }
+
+        void Follow()
         {
             long now = clock.ElapsedMilliseconds;
             if (now >= nextTaskbar)
             {
-                nextTaskbar = now + 100;
+                nextTaskbar = now + 90;
                 if (panelIcon != null) QuickPanel.Watch();
                 if (IsNormalConfig && config.taskbar.style != "normal") Taskbar.Apply(config.taskbar.style);
                 widgets.StayOnDesktop();
             }
-            if (IsNormalConfig && config.taskbar.lockedLayout != 0) KeyboardLock.Keep(new IntPtr(config.taskbar.lockedLayout));
-            bool held = keys.All(k => (Native.GetAsyncKeyState(k) & 0x8000) != 0);
+            bool held = HotkeyWatch.Held(keys);
             if (!held) { heldSince = -1; blocked = byHotkey = false; }
             else
             {
                 if (heldSince < 0)
                 {
                     heldSince = now;
-                    if (!DesktopLayer.Focused) blocked = true;   // the user is in some app, not at the desktop
+                    if (!DesktopLayer.Focused) blocked = settled = true;   // the user is in some app, not at the desktop
                 }
-                if (!blocked && OtherKeyDown())
+                if (!blocked && HotkeyWatch.OthersDown(keys))
                 {
-                    blocked = true;   // part of another shortcut, such as Ctrl+Shift+T
+                    blocked = settled = true;   // part of another shortcut, such as Ctrl+Shift+T
                     if (byHotkey && view == null) HideAll();
                 }
                 if (!blocked && now - heldSince >= config.holdMs)
                 {
                     if (!visible) byHotkey = true;
+                    settled = true;
                     Reveal();
                 }
             }
 
-            if (now >= nextConfigCheck && view == null && !dialogOpen && !widgets.Typing)
+            if (now >= nextConfigCheck && view == null && search == null && !dialogOpen && !widgets.Typing)
             {
                 nextConfigCheck = now + 1000;
                 ReloadIfEdited();
             }
 
             if (desktopMenu != null && desktopMenu.IsOpen
-                && ((Native.GetAsyncKeyState(0x1B) & 0x8000) != 0
+                // Esc is down, or was since the last look (the lowest bit): a quick press can fall in between.
+                && ((Native.GetAsyncKeyState(0x1B) & 0x8001) != 0
                     // Another program came forward. The desktop itself taking the focus back does not count.
                     || (GetForegroundWindow() != menuFront && !DesktopLayer.Focused))) CloseDesktopMenu();
 
+            typing.Listen(visible && config.typeToSearch && search == null && desktopMenu == null && view == null);
             if (!visible) { EndBand(); return; }
             WatchBand();
             // Another program took over: nothing stays selected.
             if (desktopMenu == null && !DesktopLayer.Focused)
                 foreach (Tile t in tiles.Where(t => t.Selected)) t.Select(false);
             // The countdown does not run while the folders are being used.
-            bool inUse = view != null || dialogOpen || settings != null || widgets.InUse
+            bool inUse = view != null || search != null || dialogOpen || settings != null || widgets.InUse
                 || ((Native.GetAsyncKeyState(1) | Native.GetAsyncKeyState(2)) & 0x8000) != 0   // dragging
                 || tiles.Any(t => t.IsMouseOver || (t.ContextMenu != null && t.ContextMenu.IsOpen));
             if (inUse) KeepAlive();
             else if (now >= hideAt) HideAll();
-        }
-
-        bool OtherKeyDown()
-        {
-            for (int k = 8; k < 255; k++)   // below 8 are mouse buttons
-            {
-                if ((Native.GetAsyncKeyState(k) & 0x8000) == 0) continue;
-                // Shift, Ctrl and Alt also report a left or right key; treat those as the same key.
-                int general = k == 0xA0 || k == 0xA1 ? 0x10 : k == 0xA2 || k == 0xA3 ? 0x11 : k == 0xA4 || k == 0xA5 ? 0x12 : k;
-                bool ours = keys.Contains(k) || keys.Contains(general)
-                    || (k == 0x10 && (keys.Contains(0xA0) || keys.Contains(0xA1)))
-                    || (k == 0x11 && (keys.Contains(0xA2) || keys.Contains(0xA3)))
-                    || (k == 0x12 && (keys.Contains(0xA4) || keys.Contains(0xA5)));
-                if (!ours) return true;
-            }
-            return false;
         }
 
         public void KeepAlive()
@@ -776,14 +900,17 @@ namespace NeatWindows
                 return;
             }
             visible = true;
+            timer.Interval = Fast;
             foreach (Tile t in tiles) t.FadeIn();
             widgets.Follow();
             Later(FollowFiles);   // reads the disk, so not before the folders are on screen
+            if (config.typeToSearch && StartApps.Known.Count == 0) StartApps.Refresh();
         }
 
         void HideAll()
         {
             visible = false;
+            typing.Listen(false);   // not at the next look: what is typed now is for the desktop
             // Not while the user types in a widget that stays.
             if (!widgets.HasFocus) DesktopLayer.ReturnFocus();
             foreach (Tile t in tiles) t.FadeOut();
@@ -795,7 +922,8 @@ namespace NeatWindows
 
         public void FollowFiles()
         {
-            if (!DesktopFiles.Reconcile(config)) return;
+            Icons.LookAgain();
+            if (!DesktopFiles.Reconcile(config, serverBack)) return;
             Save();
             foreach (Tile t in tiles) t.RefreshPreview();
         }
@@ -930,6 +1058,7 @@ namespace NeatWindows
                 menu.Items.Add(NewFileEntry(at));
             }
             menu.Items.Add(Entry("\uE710", "Add widget...", () => OpenWidgetSettings(null)));
+            menu.Items.Add(Entry("\uE721", "Search...", () => OpenSearch("")));
             menu.Items.Add(new Separator());
             MenuItem show = Ui.Item("Show desktop icons", DesktopView.ToggleIcons);
             show.IsChecked = icons;
@@ -951,7 +1080,9 @@ namespace NeatWindows
                 menuFront = GetForegroundWindow();
             };
             menu.Closed += delegate { if (desktopMenu == menu) desktopMenu = null; };
+            Native.GetAsyncKeyState(0x1B);   // an Esc from before does not count
             desktopMenu = menu;
+            timer.Interval = Fast;
             menu.IsOpen = true;
         }
 
@@ -1011,6 +1142,7 @@ namespace NeatWindows
         void Pressed(int x, int y, bool primary, uint time)
         {
             DoubleClick(x, y, primary, time);
+            if (search != null) search.Pressed(new Point(x, y));
             ContextMenu menu = desktopMenu;
             if (menu == null || PresentationSource.FromVisual(menu) == null) return;
             if (!OnMenu(menu, menu, new Point(x, y))) CloseDesktopMenu();
@@ -1051,6 +1183,7 @@ namespace NeatWindows
             if (message.Length == 1 && message[0] == "--settings") { OpenSettings(null); return; }
             if (message.Length == 1 && message[0] == "--updated") { Tell("NeatWindows is updated to version " + Updater.Running + "."); return; }
             if (message.Length == 1 && message[0] == "--panel") { OpenPanel(); return; }
+            if (message.Length > 0 && message[0] == "--search") { OpenSearch(string.Join(" ", message.Skip(1).ToArray())); return; }
             if (message.Length == 1 && message[0] == "--examples") { notifier.Examples(); return; }
             if (view == null && !dialogOpen) ReloadIfEdited();
             if (message.Length == 1 && message[0] == "--new") { NewFolder(); return; }
@@ -1059,15 +1192,30 @@ namespace NeatWindows
             Folder folder = config.folders.FirstOrDefault(f => f.id == message[1])
                 ?? config.folders.FirstOrDefault(f => f.name == message[1]);
             if (folder == null) return;
-            if (message.Length > 2) { AddApps(folder, message.Skip(2)); Reveal(); return; }
+            if (message.Length > 2)
+            {
+                AddApps(folder, message.Skip(2));
+                if (view != null) view.Sync();
+                Reveal();
+                return;
+            }
             OpenView(folder, Forms.Cursor.Position);
+        }
+
+        // The same, from its place on the desktop. The settings may have been read again since folder was looked up.
+        public void OpenFolder(Folder folder)
+        {
+            Tile tile = tiles.FirstOrDefault(t => t.Folder.id == folder.id);
+            if (tile == null) return;
+            Reveal();
+            tile.Open();
         }
 
         // Opens a folder, zooming out of the point where its icon is (in screen pixels).
         public void OpenView(Folder folder, System.Drawing.Point from)
         {
             if (view != null) view.Close();
-            if (DesktopFiles.Reconcile(config)) Save();
+            if (DesktopFiles.Reconcile(config, serverBack)) Save();
             FolderView v = new FolderView(folder, this, from);
             v.Closed += delegate { if (view == v) view = null; KeepAlive(); };
             view = v;
@@ -1116,17 +1264,32 @@ namespace NeatWindows
             configWritten = File.GetLastWriteTimeUtc(configPath);
         }
 
-        public void Launch(string app)
+        public void Launch(string app, bool asAdmin = false)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo(app) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(app) });
-                HideAll();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Could not start " + app + "\n" + ex.Message, "NeatWindows");
-            }
+            var info = new ProcessStartInfo(app) { UseShellExecute = true };
+            if (asAdmin) info.Verb = "runas";
+            Network.Start(info, wrong => { if (wrong == null) HideAll(); else NotStarted(app, wrong); });
+        }
+
+        public static void NotStarted(string what, Exception wrong)
+        {
+            var refused = wrong as System.ComponentModel.Win32Exception;
+            if (refused != null && refused.NativeErrorCode == 1223) return;   // the user said no to Windows' question
+            // On a thread of its own. Else it belongs to the window of ours that is in front, such as the search. That one closes
+            // when the message comes up, and would take it along. Above all windows, because for a server that is off it comes
+            // most of a minute later, when the user is doing something else.
+            new Thread(() => MessageBoxW(IntPtr.Zero, "Could not start " + what + "\n" + wrong.Message, "NeatWindows",
+                0x10000 /* MB_SETFOREGROUND */ | 0x40000 /* MB_TOPMOST */)) { IsBackground = true }.Start();
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int MessageBoxW(IntPtr owner, string text, string title, uint type);
+
+        // The same for something found by searching, which can be a Store app.
+        public void Launch(StartApp app, bool asAdmin)
+        {
+            if (!app.Store) { Launch(app.Path, asAdmin); return; }
+            Process.Start("explorer.exe", "shell:AppsFolder\\" + app.Path);
+            HideAll();
         }
 
         public void PickApp(Folder folder)
@@ -1288,7 +1451,7 @@ namespace NeatWindows
             DesktopLayer.Place(ghost);
             ghost.Show();
             int tries = 0, moves = 0, steady = 0;
-            var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            var wait = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(150) };
             wait.Tick += delegate
             {
                 try
@@ -1525,7 +1688,7 @@ namespace NeatWindows
     {
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
-        // NeatWindows.exe [config.json] [--folder ID [files...]] [--new [files...]] [--settings] [--restore] [--examples] [--exit] | --agent claude
+        // NeatWindows.exe [config.json] [--folder ID [files...]] [--new [files...]] [--settings] [--search [text]] [--restore] [--examples] [--exit] | --agent claude
         // Or --install and --uninstall: see Install.cs.
         [STAThread]
         static void Main(string[] args)

@@ -84,7 +84,7 @@ namespace NeatWindows
         }
 
         // Network paths are judged by their text only: touching them can hang for many seconds.
-        static bool Local(string path) { return !path.Replace('/', '\\').StartsWith(@"\\"); }
+        static bool Local(string path) { return !Network.Away(path); }
 
         static string Category(string path)
         {

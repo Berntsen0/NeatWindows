@@ -25,7 +25,7 @@ namespace NeatWindows
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 
-        static readonly IntPtr Ours = new IntPtr(0x4E58);   // marks the keys we send ourselves
+        public static readonly IntPtr Ours = new IntPtr(0x4E58);   // marks the keys we send ourselves
         static readonly Hook keyHook = OnKey, mouseHook = OnMouse;   // kept, so that they are not collected
         static IntPtr keys, mouse;
         static Dispatcher ui;
