@@ -13,12 +13,12 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 | To | Run in this folder |
 | --- | --- |
 | Compile (1 s) | `.\build.ps1 -out experiments\NeatWindows-test.exe`, for Windows 11 add `-windows 11` |
-| Build and test | `.\experiments\test.ps1 regress use`. `-vm` runs them in the Windows 11 VM, `-list` shows all tests |
+| Build and test | `.\experiments\test.ps1 <tests>`, chosen as under "Test only what the change can break". `-vm` runs them in the Windows 11 VM, `-list` shows all tests |
 | See what each file is for | `head -n 2 *.cs win1?/*.cs` (bash). Every file starts with it |
 | See the parts of a file | `grep -n -e '// ---- ' -e '^    [a-z ]*class ' FolderView.cs` |
-| Give the user the new version | `.\experiments\update-live.ps1`, when it is finished and tested |
+| Give the user the new version | `.\experiments\update-live.ps1`, when it is finished. Installing is no reason to test again |
 
-"Running scripts is disabled", as from bash: `powershell -ExecutionPolicy Bypass -File experiments/test.ps1 regress use`.
+"Running scripts is disabled", as from bash: `powershell -ExecutionPolicy Bypass -File experiments/test.ps1 <tests>`.
 
 ## Rules that are easy to break
 
@@ -38,17 +38,28 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 - `assistant\AGENTS.md` is not for work on this repository: it is what NeatWindows tells the user's AI. It is built into the program.
 - What differs between Windows 10 and 11 goes in `win10\Platform.cs` and `win11\Platform.cs`, with the same members in both.
 
-## Test as much as the change needs
+## Test only what the change can break
 
-- **Small change:** build for both Windows versions, and run only the checks it can affect.
-- **Windows 11, administrator rights or the installer:** also test in the VM, with the rights and settings of a real PC. UAC is off on the main PC, so rights problems never show there.
-- **Release:** run the full set, on Windows 10 and in the VM.
+Tests take over the user's mouse and time. Before running one, name what in your change could make it fail. If you can't, don't run it.
+
+- **Text, notes, comments, simple looks:** no tests. Compile if code changed.
+- **Other changes:** compile for both Windows versions, then run the smallest part that covers the change, such as `layer:menu` and not `layer`. The table below is for choosing from, not a list to complete.
+- **One place is enough**, this PC or the VM. Use both only if the change can behave differently on Windows 10 and 11.
+- **Windows 11, administrator rights or the installer:** test in the VM, with the rights and settings of a real PC. UAC is off on the main PC, so rights problems never show there.
+- **Committing, pushing, rebuilding, installing and logging** are no reason to test. Don't repeat a test that passed unless code it covers changed since. After a failure, repeat only the part that failed.
+- **Hiding files or `config.json`:** always run `regress`. A fault there can lose the user's files.
+- **The full set** is only for a release that the user asked for, on Windows 10 and in the VM.
+- If the user says to skip tests, that holds for the rest of the session.
+- These rules go before what notes in the vault say about when to test.
+
+When you do test:
+
 - Run one script at a time on a desktop, because they share the mouse. The main PC and the VM can work at the same time.
 - A failed check names the window that was in front. If that is not the desktop or the test copy, look there first.
 - Wait for a sign that something happened, not for a fixed time. Before a check that something did *not* happen, keep a wait.
-- Say in the reply which tests were left out. `SKIPPED` means not tested.
+- Say in one line of the reply what was not tested. That is no reason to go and test it. `SKIPPED` means not tested.
 
-| Changed | Tests |
+| Changed | Choose from |
 | --- | --- |
 | Hiding files, `config.json`, shortcuts | `regress` |
 | Opened or closed folders, icons | `use layer` |
@@ -62,7 +73,7 @@ This file is for every AI tool. `CLAUDE.md` only loads it, so change this one.
 | Search, `FileIndex.cs` | `search start` |
 | Widgets | `widgets:cases` and the part that fits: `show`, `content`, `follow`, `bad`, `gallery`, `sets` |
 | Taskbar, `win11\` | `taskbar -vm` |
-| `Assistant*.cs`, `Speech*.cs`, `Microphone.cs`, `Packs.cs`, `Voice*.cs`, `NorwegianVoices.cs`, `SpeakerEngine.cs`, `Talk.cs`, `SettingsAssistant.cs` | `assistant`, here and with `-vm`: only the VM listens and talks. Parts: `page`, `chat`, `programs`, `api`, `keys`, `widget`, `voice` (downloads 306 MB), `talk`, `norwegian` (also English; downloads 1.4 GB). The large Norwegian voices need a graphics card, so the VM only tests that a small one takes over |
+| `Assistant*.cs`, `Speech*.cs`, `Microphone.cs`, `Packs.cs`, `Voice*.cs`, `NorwegianVoices.cs`, `SpeakerEngine.cs`, `Talk.cs`, `SettingsAssistant.cs` | Only the part that fits, not all of `assistant`. Only the VM listens and talks, so `voice`, `talk` and `norwegian` need `-vm`, and only when that code changed. Parts: `page`, `chat`, `programs`, `api`, `keys`, `widget`, `voice` (downloads 306 MB), `talk`, `norwegian` (also English; downloads 1.4 GB). The large Norwegian voices need a graphics card, so the VM only tests that a small one takes over |
 | `Notifications.cs`, `AgentSignals.cs` | `dots`. `-vm` also tests the dot of Claude Code |
 | `WindowsNotes.cs` | `banners dots -vm` |
 | `QuickPanel.cs`, `KeyboardLock.cs` | `panel panel:lock -vm` |
