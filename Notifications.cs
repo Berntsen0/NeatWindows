@@ -161,6 +161,25 @@ namespace NeatWindows
         public string DiscordApp { get { return Options.app.Length > 0 ? Options.app : FromWidget("app"); } }
         public string DiscordPeople { get { return Options.people.Length > 0 ? Options.people : FromWidget("people"); } }
 
+        public bool WidgetHasPeople { get { return FromWidget("people").Length > 0; } }
+        // Also when the widget has nobody yet: whoever is added here is then added there.
+        public bool PeopleShared { get { return Options.people.Length == 0 && owner.Config.widgets.Any(w => w.kind == "discord"); } }
+
+        // Changes the list where it comes from. A list taken from the widget is changed there, or the last person
+        // removed here would come back from it at once.
+        public void SetPeople(string people)
+        {
+            Widget from = !PeopleShared ? null : owner.Config.widgets.Where(w => w.kind == "discord")
+                .OrderByDescending(w => (w.Get("people") ?? "").Trim().Length > 0).First();
+            if (from == null) Options.people = people.Trim();
+            else
+            {
+                from.Set("people", people);
+                owner.Widgets.Changed(from);
+            }
+            owner.SaveSoon();
+        }
+
         string FromWidget(string key)
         {
             return owner.Config.widgets.Where(w => w.kind == "discord").Select(w => (w.Get(key) ?? "").Trim()).FirstOrDefault(v => v.Length > 0) ?? "";

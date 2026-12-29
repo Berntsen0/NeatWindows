@@ -331,6 +331,7 @@ namespace NeatWindows
         // ---- Connecting Discord
 
         DiscordSetup guide;
+        DiscordPeople people;   // the list on the page now, or null
 
         // The row that opens the guide with pictures, on the pages that ask for an application ID.
         void DiscordGuide(StackPanel card, Func<string> app, Action<string> setApp, Func<string> people, Action<string> setPeople)
@@ -350,7 +351,7 @@ namespace NeatWindows
                     if (owner.Config.notifications.app.Length > 0) owner.Config.notifications.app = id;
                     owner.SaveSoon();
                 };
-                guide = new DiscordSetup(owner, root.Resources, app, everywhere, people, setPeople) { Owner = this };
+                guide = new DiscordSetup(owner, root.Resources, app, everywhere, people, v => { setPeople(v); RefreshPeople(); }) { Owner = this };
                 // The fields on the page are made again, to show what the guide saved.
                 guide.Closed += delegate { guide = null; commits.Clear(); Build(); };
                 guide.Show();
@@ -358,6 +359,8 @@ namespace NeatWindows
             start.Style = Res("Primary");
             Row(card, "New to this? Set up step by step", "With a picture of every click. About five minutes.", start);
         }
+
+        void RefreshPeople() { if (people != null) people.Refresh(); }
 
         void SaveAsPreset(Widget widget)
         {
@@ -510,7 +513,12 @@ namespace NeatWindows
                     Func<string, string> now = key => { Widget w = owner.Config.widgets.FirstOrDefault(x => x.id == id); return w == null ? "" : w.Get(key); };
                     DiscordGuide(card, () => now("app"), v => change(w => w.Set("app", v)), () => now("people"), v => change(w => w.Set("people", v)));
                 }
-                foreach (WidgetSetting setting in kind.Settings) SettingRow(card, widget, setting, change);
+                foreach (WidgetSetting setting in kind.Settings)
+                    if (kind.Id == "discord" && setting.Key == "people")
+                        Wide(card, setting.Name, setting.Explain, people = new DiscordPeople(
+                            () => { Widget w = owner.Config.widgets.FirstOrDefault(x => x.id == id); return w == null ? "" : w.Get("people"); },
+                            v => change(w => w.Set("people", v)), commits, true));
+                    else SettingRow(card, widget, setting, change);
             }
 
             card = Section(body, "Showing and looks");

@@ -105,6 +105,7 @@ namespace NeatWindows
             };
             watch.Start();
             Closing += delegate { CommitName(); };
+            Activated += delegate { RefreshPeople(); };   // the guide may have changed them
             Action news = () => { if (page == AboutPage) Build(); };
             owner.Updater.Changed += news;
             Closed += delegate { watch.Stop(); owner.Updater.Changed -= news; };
@@ -141,6 +142,7 @@ namespace NeatWindows
             folderList = null;
             detail = null;
             commits.Clear();
+            people = null;
             double offset = scroll.VerticalOffset;
             var body = new StackPanel { Margin = new Thickness(28, 20, 28, 28), MaxWidth = 660, HorizontalAlignment = HorizontalAlignment.Stretch };
             body.Children.Add(new TextBlock { Text = Pages[page], FontSize = 24, FontWeight = FontWeights.SemiBold });
@@ -298,14 +300,27 @@ namespace NeatWindows
 
             card = Section(body, "Discord");
             DiscordGuide(card, () => owner.Notifier.DiscordApp, v => { owner.Config.notifications.app = v; owner.SaveSoon(); },
-                () => owner.Notifier.DiscordPeople, v => { owner.Config.notifications.people = v; owner.SaveSoon(); });
+                () => owner.Notifier.DiscordPeople, owner.Notifier.SetPeople);
             TextBox app = Field("Application ID", owner.Notifier.DiscordApp, 200);
             app.TextChanged += delegate { owner.Config.notifications.app = app.Text.Trim(); owner.SaveSoon(); };
             Row(card, "Application ID", "Of your own application. Taken from the Discord widget until you change it.", app);
-            TextBox people = Field("People", owner.Notifier.DiscordPeople, 320);
-            people.HorizontalAlignment = HorizontalAlignment.Left;
-            people.TextChanged += delegate { owner.Config.notifications.people = people.Text.Trim(); owner.SaveSoon(); };
-            Wide(card, "People", "Name = link to the direct message, with commas between. Only these show, at most ten.", people);
+            bool shared = owner.Notifier.PeopleShared;
+            Wide(card, "People", "Only these show. " + (shared ? "This is the list of the Discord widget: a change here changes it there too."
+                : owner.Notifier.WidgetHasPeople ? "This list is only for the dots. Remove everyone to use the Discord widget's list again." : ""),
+                people = new DiscordPeople(() => owner.Notifier.DiscordPeople, v =>
+                {
+                    owner.Notifier.SetPeople(v);
+                    // Emptying a list of its own brings back the widget's, and then the words above are wrong.
+                    if (owner.Notifier.PeopleShared != shared) Dispatcher.BeginInvoke(new Action(() => { if (page == NotificationsPage) Build(); }));
+                }, commits, true));
+            if (shared && owner.Notifier.WidgetHasPeople)
+                Row(card, "Other people for the dots", "Starts a list of its own, with the same people in it.", Button("Use a separate list", "Separate list", () =>
+                {
+                    CommitName();
+                    owner.Config.notifications.people = owner.Notifier.DiscordPeople;
+                    owner.SaveSoon();
+                    Build();
+                }));
             DiscordState state = Discord.State;
             Row(card, "Connection", state == DiscordState.Connected ? "Connected." : state == DiscordState.NoDiscord ? "Discord is not running."
                 : state == DiscordState.Failed ? "Could not connect: " + Discord.Failure : state == DiscordState.SigningIn ? "Approve the request in Discord."

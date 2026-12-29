@@ -22,7 +22,7 @@ Each kind has its own tune and volume. Under **Sounds**, pick from 14 tunes and 
 
 ## Discord
 
-Works with Do Not Disturb on, because it asks the Discord app itself, with your own application. See the Discord widget in [WIDGETS.md](WIDGETS.md) for how to set one up. The application ID and people are taken from that widget until you change them on the Notifications page.
+Works with Do Not Disturb on, because it asks the Discord app itself, with your own application. See the Discord widget in [WIDGETS.md](WIDGETS.md) for how to set one up. The application ID is taken from that widget until you change it on the Notifications page. The people are shared with the widget: a change in one place changes both. To have other people for the dots, click **Separate list**; remove everyone from it to share again.
 
 Only direct messages listed under **People** show, at most ten. Discord gives no way to listen to all of them.
 

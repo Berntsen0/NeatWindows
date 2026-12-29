@@ -274,7 +274,7 @@ namespace NeatWindows
                 Settings = new[]
                 {
                     WidgetSetting.Field(Setting.Text, "app", "Application ID", "Of your own application in the Discord Developer Portal."),
-                    WidgetSetting.Field(Setting.Text, "people", "People", "Name = link to the direct message, with commas between."),
+                    WidgetSetting.Field(Setting.Text, "people", "People", "Whose messages and calls show."),
                     WidgetSetting.Toggle("text", "Message text", "Show the latest message, not only the number.", true)
                 }
             },

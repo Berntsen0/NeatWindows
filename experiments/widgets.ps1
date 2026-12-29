@@ -360,6 +360,9 @@ try {
     function In-Guide($name) { Named $name (Guide) }
     function Do-Guide($name) { (In-Guide $name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 400 }
     function Type-Guide($name, $text) { (In-Guide $name).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep -Milliseconds 400 }
+    function People { ((Config).widgets | Where-Object kind -eq 'discord' | Select-Object -First 1).options.people }
+    function Type-Page($name, $text) { (Named $name (Window) Edit).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep -Milliseconds 200 }
+    function To-View($name) { (Named $name).SetFocus(); Start-Sleep -Milliseconds 200 }
     function Shot-Guide($n) { Start-Sleep -Milliseconds 400; $h = [IntPtr](Guide).Current.NativeWindowHandle; $r = [In]::Rect($h); $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); [In]::PrintWindow($h, $dc, 2) | Out-Null; $g.ReleaseHdc($dc); $b.Save("$work\$n.png"); $g.Dispose(); $b.Dispose() }
     Check 'the guide opens' { Guide }
     foreach ($n in 1..4) { Shot-Guide "guide-$n"; Do-Guide 'Next' }
@@ -383,9 +386,44 @@ try {
     Do-Guide 'Back'
     Do-Guide 'Remove Alex'
     Check 'and removed' { -not (In-Guide 'Next').Current.IsEnabled }
+    Do-Guide 'Undo remove'
+    Check 'and put back' { (People) -like 'Alex = *333333333333333333' }
+    Do-Guide 'Remove Alex'
+    Type-Guide 'Message link' 'https://discord.com/channels/@me/333333333333333333/444444444444444444'
+    Do-Guide 'Next'
+    Check 'a link that was not added yet is kept by Next' { (People) -like '*333333333333333333' }
+    Do-Guide 'Back'; Do-Guide 'Remove direct message 333333333333333333'
     (Guide).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); Start-Sleep -Milliseconds 500
+    # The same list on the page of the widget.
+    Type-Page "Person's name" 'Sam'; Type-Page 'Message link' '555555555555555555'
+    Press 'Add person'
+    Check 'a person is added on the page of the widget' { (People) -like 'Sam = *555555555555555555' }
+    Type-Page 'Name of Sam' 'Sam, my = friend'; To-View 'Message link'
+    Check 'a new name is saved when the field is left' { (People) -like 'Sam  my   friend = *555555555555555555' }
+    Type-Page 'Name of Sam  my   friend' 'Sam'; To-View 'Message link'
+    foreach ($n in 1..9) { Type-Page "Person's name" $(if ($n -eq 4) { 'Somebody with a very long name that does not fit in the field at all, whatever the width' } else { "Person $n" }); Type-Page 'Message link' "https://discord.com/channels/@me/60000000000000000$n/1"; Press 'Add person' }
+    Check 'ten people fit' { ((People) -split ',').Count -eq 10 -and (Named '10 of 10') }
+    Type-Page 'Message link' '777777777777777777'
+    Check 'and no more' { -not (Named 'Add person').Current.IsEnabled }
+    Shot-Window 'people-ten-dark'
+    Type-Page 'Message link' ''
+    foreach ($n in 1..9) { Press $(if ($n -eq 4) { 'Remove Somebody with a very long name that does not fit in the field at all  whatever the width' } else { "Remove Person $n" }) }
+    Check 'and they are removed again' { (People) -like 'Sam = *' -and (People) -notlike '*,*' }
+    Press 'How do I get the link?'; To-View 'How do I get the link?'
+    Shot-Window 'people-help-dark'
+    # And on the page of the notifications, which shows the list of the widget.
     Pick 'Pages' 'Notifications'
     Check 'the notifications page has the guide too' { Named 'Set up Discord' }
+    To-View 'Message link'; Shot-Window 'people-notifications-dark'
+    Press 'Remove Sam'
+    Check 'removing the last one there removes them from the widget' { -not (People) -and -not (Config).notifications.people }
+    To-View 'Message link'; Shot-Window 'people-none-dark'
+    Press 'Undo remove'
+    Check 'and Undo puts them back in the widget' { (People) -like 'Sam = *' -and -not (Config).notifications.people }
+    Press 'Use a separate list'; Press 'Remove Sam'; Start-Sleep -Milliseconds 400
+    Check 'a separate list leaves the widget alone' { (People) -like 'Sam = *' }
+    Pick 'Pages' 'Appearance'; Pick 'Theme' 'Light'; Pick 'Pages' 'Notifications'; To-View 'Message link'; Shot-Window 'people-light'
+    Pick 'Pages' 'Appearance'; Pick 'Theme' 'Dark'
     Pick 'Pages' 'Widgets'
     $items = (Named 'Your widgets' (Window) List).FindAll($all, (New-Object Windows.Automation.PropertyCondition $A::ControlTypeProperty, ([Windows.Automation.ControlType]::ListItem)))
     $items[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 300

@@ -1616,7 +1616,7 @@ namespace NeatWindows
             string app = W.Get("app").Trim();
             var chosen = Discord.Chosen(W.Get("people"));
             if (app.Length == 0 || !app.All(char.IsDigit)) Draw(null, "Open this widget's settings to set up Discord step by step.");
-            else if (chosen.Count == 0) Draw(null, "Add direct message links in this widget's settings.");
+            else if (chosen.Count == 0) Draw(null, "Add people in this widget's settings.");
             else
             {
                 Discord.Listen(app, chosen.Select(c => c.Key));
